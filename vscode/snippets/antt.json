@@ -1,0 +1,49 @@
+{
+  "Automatic proof module": {
+    "prefix": "atproofs",
+    "body": [
+      "from RattleGenerated.Prelude use ThisTarget",
+      "mod proofs ⦃this_target : ThisTarget⦄ where",
+      "",
+      "pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic",
+      "$0"
+    ],
+    "description": "Initialize an empty proofs/Lib.antt with the default automatic tactic."
+  },
+  "Named goal proof": {
+    "prefix": "atgoal",
+    "body": [
+      "from Rattle.${1:submission}.crate.needs use ${2:identity-returns-clause-preserved}-goal",
+      "pub $2 {𝓁} : $2-goal {𝓁}",
+      "$2 known = ${3:grind_qf}$0"
+    ],
+    "description": "Use the crate and goal name from a compiler diagnostic, omitting the final -goal."
+  },
+  "Eliminate a branch": {
+    "prefix": "atcases",
+    "body": [
+      "elim ${1:known.if-value-limit.branch} [",
+      "  inl ${2:below} ↦ ${3:grind_qf}",
+      "| inr ${4:otherwise} ↦ ${5:grind_qf}",
+      "]$0"
+    ],
+    "description": "Split a branch proof into two cases. Import inl and inr from std.Logic first."
+  },
+  "Proof record": {
+    "prefix": "atrecord",
+    "body": [
+      "record {",
+      "\treturns = λ ${1:known}. ${2:?answer}",
+      "}$0"
+    ],
+    "description": "Start a return proof with a named hole."
+  },
+  "Proof hole": { "prefix": "athole", "body": "?${1:answer}$0", "description": "Insert a named hole." },
+  "Lambda": { "prefix": "atlam", "body": "λ", "description": "Insert λ." },
+  "Branch arrow": { "prefix": "atmap", "body": "↦", "description": "Insert ↦." },
+  "Function arrow": { "prefix": "atarr", "body": "→", "description": "Insert →." },
+  "Natural numbers": { "prefix": "atnat", "body": "ℕ", "description": "Insert ℕ." },
+  "Equality": { "prefix": "ateq", "body": "≡", "description": "Insert ≡." },
+  "Level variable": { "prefix": "atlevel", "body": "𝓁", "description": "Insert 𝓁." },
+  "Instance argument": { "prefix": "atinst", "body": "⦃$0⦄", "description": "Insert instance braces." }
+}

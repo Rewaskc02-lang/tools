@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import defaultdict, deque
 from dataclasses import asdict, dataclass, field
 from hashlib import sha256
 import json
@@ -101,6 +102,42 @@ def render(goals: list[Goal], *, as_json: bool) -> str:
     return "\n".join(output)
 
 
+def compare_goals(baseline: Iterable[Goal], current: Iterable[Goal]) -> dict:
+    """Match occurrences in log order without losing repeated goals or line moves."""
+    previous = list(baseline)
+    available: dict[str, deque[int]] = defaultdict(deque)
+    for index, goal in enumerate(previous):
+        available[goal.key].append(index)
+    added, retained, paired = [], [], set()
+    for goal in current:
+        positions = available.get(goal.key)
+        if positions:
+            index = positions.popleft()
+            paired.add(index)
+            retained.append({"before": previous[index].record(), "after": goal.record()})
+        else:
+            added.append(goal.record())
+    absent = [goal.record() for index, goal in enumerate(previous) if index not in paired]
+    return {
+        "schema": "rattle-goal-diff/1",
+        "counts": {"added": len(added), "absent": len(absent), "retained": len(retained)},
+        "added": added, "absent": absent, "retained": retained,
+    }
+
+
+def render_comparison(report: dict, *, as_json: bool) -> str:
+    if as_json:
+        return json.dumps(report, ensure_ascii=False)
+    lines = ["{added} new · {absent} no longer reported · {retained} retained".format(**report["counts"])]
+    for sign, field in (("+", "added"), ("-", "absent")):
+        for item in report[field]:
+            lines.append(f"{sign} {item['path'] or '<unknown>'}:{item['line']}  "
+                         f"{item['function']}  {item['name']}")
+            lines.append(f"  {item['statement']}")
+    lines.append("Comparing recognized goals only. Check both build exit codes.")
+    return "\n".join(lines)
+
+
 @dataclass
 class ProofError:
     path: str
@@ -165,10 +202,19 @@ def main(argv=None) -> int:
                      help="show errors attached to AnTT files instead of open goals")
     cli.add_argument("--fail-on-goals", action="store_true",
                      help="exit 1 if the selected diagnostic kind was found")
+    cli.add_argument("--baseline", type=Path, help="compare recognized goals with this prior log")
+    cli.add_argument("--fail-on-new", action="store_true", help="exit 1 if the baseline comparison adds a goal")
     args = cli.parse_args(argv)
+    if args.fail_on_new and args.baseline is None:
+        cli.error("--fail-on-new requires --baseline")
+    if args.baseline is not None and (args.proof_errors or args.fail_on_goals):
+        cli.error("--baseline is for goals only. Use --fail-on-new for a comparison.")
     reader = parse_proof_errors if args.proof_errors else parse
     formatter = render_proof_errors if args.proof_errors else render
     try:
+        if args.baseline is not None:
+            with args.baseline.open(encoding="utf-8", errors="replace") as stream:
+                before = list(parse(stream))
         if args.log is None:
             goals = list(reader(sys.stdin))
         else:
@@ -176,6 +222,10 @@ def main(argv=None) -> int:
                 goals = list(reader(stream))
     except OSError as exc:
         cli.error(str(exc))
+    if args.baseline is not None:
+        report = compare_goals(before, goals)
+        print(render_comparison(report, as_json=args.json))
+        return int(args.fail_on_new and bool(report["added"]))
     print(formatter(goals, as_json=args.json))
     return int(bool(goals) and args.fail_on_goals)
 

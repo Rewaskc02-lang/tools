@@ -1,0 +1,43 @@
+{
+  "Total function with a postcondition": {
+    "prefix": "rtfn",
+    "body": [
+      "#[total]",
+      "pub fn ${1:identity}(${2:value}: ${3:u16}) -> $3",
+      "\tensures preserved { result ≡ $2 }",
+      "{",
+      "\t$2",
+      "}$0"
+    ],
+    "description": "Start with an identity function. The parameter and its type are linked."
+  },
+  "Precondition": {
+    "prefix": "rtreq",
+    "body": "requires { ${1:start} ≤ ${2:end} }$0",
+    "description": "Require an ordered pair of bounds."
+  },
+  "Postcondition": {
+    "prefix": "rtens",
+    "body": "ensures { result ≡ ${1:value} }$0",
+    "description": "Specify the returned value."
+  },
+  "Named conditional postcondition": {
+    "prefix": "rtcase",
+    "body": "ensures ${1:within_limit} { ${2:value ≤ limit} → result ≡ ${3:value} }$0",
+    "description": "Name a proof obligation and guard its guarantee with an implication."
+  },
+  "Conditional expression": {
+    "prefix": "rtif",
+    "body": [
+      "if ${1:value < limit} {",
+      "\t${2:value}",
+      "} else {",
+      "\t${3:limit}",
+      "}$0"
+    ],
+    "description": "Return a value from each branch."
+  },
+  "Contract equality": { "prefix": "rteq", "body": "≡", "description": "Insert ≡ in a contract." },
+  "Contract less than or equal": { "prefix": "rtle", "body": "≤", "description": "Insert ≤ in a contract." },
+  "Contract implication": { "prefix": "rtimp", "body": "→", "description": "Insert → in a contract." }
+}

@@ -2,32 +2,86 @@ name: Test tools
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
+
 permissions:
   contents: read
+
 jobs:
-  goals:
+  python:
     runs-on: ubuntu-24.04
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - run: python3 -m unittest discover -s goals
-      - run: python3 goals/rattle_goals.py goals/fixtures/distance.log --json
-      - run: python3 goals/rattle_goals.py --proof-errors --json goals/fixtures/earliest.log
-      - name: Smoke-test the installed console entry point
+      - name: Run the three independent test suites
         run: |
-          python3 -m venv "$RUNNER_TEMP/goals-env"
-          "$RUNNER_TEMP/goals-env/bin/python" -m pip install ./goals
-          "$RUNNER_TEMP/goals-env/bin/rattle-goals" --proof-errors goals/fixtures/earliest.log
-          "$RUNNER_TEMP/goals-env/bin/python" - <<'PYTHON'
-          from importlib.metadata import distribution
-          from pathlib import Path
+          for project in contracts goals init; do
+            python3 -m unittest discover -s "$project" -v
+          done
+      - name: Build and verify the Python packages
+        run: |
+          python3 -m venv "$RUNNER_TEMP/tools-env"
+          source "$RUNNER_TEMP/tools-env/bin/activate"
+          python -m pip wheel --no-deps ./goals ./contracts ./init -w "$RUNNER_TEMP/wheels"
+          python -m pip install --no-index --no-deps "$RUNNER_TEMP"/wheels/*.whl
+          python ci/check_installed.py
+          rattle-goals --json goals/fixtures/distance.log
+          rattle-goals --proof-errors --json goals/fixtures/earliest.log
+          rattle-goals --baseline goals/fixtures/distance.log --fail-on-new goals/fixtures/distance.log
+          rattle-contracts diff contracts/examples/before.rt contracts/examples/provider.txt
+          rattle-contracts show contracts/examples/after.rt reserve | rattle-contracts list -
+          cd "$RUNNER_TEMP"
+          rattle-init demo --vscode
+          rattle-contracts list demo/src/lib.rt --public --json
+      - name: Upload installable wheels
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rattle-python-tools
+          path: ${{ runner.temp }}/wheels/*.whl
+          if-no-files-found: error
 
-          package = distribution("rattle-goals")
-          assert package.metadata["License-Expression"] == "Apache-2.0"
-          assert set(package.metadata.get_all("License-File")) == {"LICENSE", "NOTICE"}
-          for name in ("LICENSE", "NOTICE"):
-              assert Path(name).read_bytes() == Path("goals", name).read_bytes()
-              assert package.read_text(f"licenses/{name}") == Path(name).read_text()
-          PYTHON
+  editor:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Test and package the editor extension
+        working-directory: vscode
+        run: |
+          npm ci --ignore-scripts
+          npm test
+          npx --yes --ignore-scripts --package=@vscode/vsce@4.1.1 vsce package --no-dependencies --out "$RUNNER_TEMP/rattle-antt.vsix"
+          python3 ../ci/check_extension.py "$RUNNER_TEMP/rattle-antt.vsix"
+      - name: Upload installable extension
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rattle-and-antt-vscode
+          path: ${{ runner.temp }}/rattle-antt.vsix
+          if-no-files-found: error
+
+  native:
+    needs: python
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Install the pinned community build
+        uses: rattle-tools/setup-rattle@04c1b83591a5d5435658aaa8b92043b7b97a53cb
+        with:
+          version: '0.1.0'
+          sha256: 94dc2f19f27feeee0e90350d67dbfc0f532b18d9d28e5c50a3641145bb983963
+          cache: 'false'
+      - name: Build a generated library and detect a broken postcondition
+        run: python3 ci/native.py

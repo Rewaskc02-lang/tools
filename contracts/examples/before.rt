@@ -1,0 +1,15 @@
+// A caller can reserve up to 16 slots.
+#[total]
+pub fn reserve(used: u8, extra: u8) -> u8
+    requires room { used + extra ≤ 16 }
+    ensures exact { result ≡ used + extra }
+{
+    used + extra
+}
+
+#[total]
+pub fn capacity() -> u8
+    ensures { result ≡ 16 }
+{
+    16
+}

@@ -61,6 +61,19 @@ The [second fixture](fixtures/earliest.log) is a return-type mismatch from the R
 
 This mode has its own `rattle-proof-errors/1` schema, with a count and an array named `errors`. Each record gives the path, line, column, message, expected type and found type. Import `parse_proof_errors` for streaming use in Python. With this mode, `--fail-on-goals` exits 1 for recognized AnTT errors. The default goals mode is unchanged.
 
+## Compare two builds
+
+Save two logs from the same build target using consistent paths and compiler flags. Compare the open Rattle goals, even when existing obligations have moved to different source lines.
+
+```sh
+rattle-goals --baseline before.log after.log
+rattle-goals --baseline before.log --json --fail-on-new after.log
+```
+
+Omit the second log to read the new diagnostic stream from stdin. Use `--baseline` with default goal parsing only. Its default return code is 0 on a successful comparison. With `--fail-on-new`, one or more newly reported goals give exit code 1. Invalid switches and unreadable inputs give exit code 2. Keep the build's exit code in addition to the comparison result. An interrupted compiler can emit fewer goals.
+
+The `rattle-goal-diff/1` output contains `added`, `absent` and `retained` arrays, plus their `counts`. Retained pairs contain `before` and `after` records so line moves and different solver values remain visible. Matching uses path, function, goal name and statement. Duplicate occurrences match one-to-one in log order. A changed statement appears as an absent and a new goal. Absence alone does not prove a repair.
+
 ## Development
 
 Run `python3 -m unittest discover -v` in this folder. This independent project parses a human-readable diagnostic format, so recheck the fixtures when upgrading Rattle.

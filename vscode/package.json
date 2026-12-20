@@ -1,0 +1,78 @@
+{
+  "name": "rattle-antt",
+  "displayName": "Rattle and AnTT",
+  "description": "Highlight Rattle contracts and AnTT proofs, insert Unicode and proof snippets, and navigate compiler errors from Bazel tasks.",
+  "version": "0.1.0",
+  "publisher": "rattle-stack",
+  "license": "Apache-2.0",
+  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/rattle-stack/tools.git",
+    "directory": "vscode"
+  },
+  "engines": { "vscode": "^1.85.0" },
+  "categories": ["Programming Languages", "Snippets"],
+  "keywords": ["rattle", "antt", "proofs", "verification", "rattlestack"],
+  "icon": "rattlestack.png",
+  "files": [
+    "syntaxes/**",
+    "snippets/**",
+    "*-language-configuration.json",
+    "rattlestack.png",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "rattle",
+        "aliases": ["Rattle", "rattle"],
+        "extensions": [".rt"],
+        "configuration": "./rattle-language-configuration.json"
+      },
+      {
+        "id": "antt",
+        "aliases": ["AnTT", "antt"],
+        "extensions": [".antt"],
+        "configuration": "./antt-language-configuration.json"
+      }
+    ],
+    "grammars": [
+      { "language": "rattle", "scopeName": "source.rattle", "path": "./syntaxes/rattle.tmLanguage.json" },
+      { "language": "antt", "scopeName": "source.antt", "path": "./syntaxes/antt.tmLanguage.json" }
+    ],
+    "snippets": [
+      { "language": "rattle", "path": "./snippets/rattle.json" },
+      { "language": "antt", "path": "./snippets/antt.json" }
+    ],
+    "problemMatchers": [
+      {
+        "name": "rattle",
+        "label": "Rattle and AnTT diagnostics",
+        "owner": "rattle",
+        "source": "Rattle",
+        "fileLocation": "autoDetect",
+        "pattern": [
+          {
+            "regexp": "^(error|warning):\\s+(\\S.*)$",
+            "severity": 1,
+            "message": 2
+          },
+          {
+            "regexp": "^\\s*-->\\s+(.+\\.(?:rt|antt)):(\\d+):(\\d+)\\s*$",
+            "file": 1,
+            "line": 2,
+            "column": 3
+          }
+        ]
+      }
+    ]
+  },
+  "scripts": { "test": "node --test" },
+  "devDependencies": {
+    "vscode-oniguruma": "2.0.1",
+    "vscode-textmate": "9.3.2"
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "name": "AnTT",
+  "scopeName": "source.antt",
+  "patterns": [
+    { "name": "comment.line.double-dash.antt", "match": "--.*$" },
+    {
+      "name": "meta.module.antt",
+      "match": "(?<![\\w-])(mod)\\s+([\\w']+(?:-[\\w']+)*)",
+      "captures": {
+        "1": { "name": "keyword.control.module.antt" },
+        "2": { "name": "entity.name.namespace.antt" }
+      }
+    },
+    {
+      "name": "meta.definition.antt",
+      "match": "(?<![\\w-])(pub)\\s+([\\w']+(?:-[\\w']+)*)(?=\\s*(?:\\{|:))",
+      "captures": {
+        "1": { "name": "storage.modifier.antt" },
+        "2": { "name": "entity.name.function.antt" }
+      }
+    },
+    { "name": "keyword.control.import.antt", "match": "(?<![\\w-])(?:from|use|as)(?![\\w-])" },
+    { "name": "storage.modifier.antt", "match": "(?<![\\w-])(?:pub|abbrev|unfoldable)(?![\\w-])" },
+    { "name": "keyword.control.antt", "match": "(?<![\\w-])(?:where|record|elim|unfolding|let|in)(?![\\w-])" },
+    { "name": "support.function.tactic.antt", "match": "(?<![\\w-])(?:auto|default_tactic|grind_qf|refl)(?![\\w-])" },
+    { "name": "constant.language.constructor.antt", "match": "(?<![\\w-])(?:inl|inr)(?![\\w-])" },
+    { "name": "storage.type.antt", "match": "(?<![\\w-])(?:ℕ|Bool|ThisTarget|ThisCall)(?![\\w-])" },
+    { "name": "variable.language.hole.antt", "match": "\\?(?:[\\w']+(?:-[\\w']+)*)?" },
+    { "name": "variable.language.level.antt", "match": "𝓁" },
+    { "name": "keyword.operator.lambda.antt", "match": "λ" },
+    { "name": "keyword.operator.logical.antt", "match": "[≡≠≤≥→↦↔∧∨¬∀∃]" },
+    { "name": "keyword.operator.antt", "match": "[-=:+*/^<>|]" },
+    { "name": "punctuation.section.implicit.antt", "match": "[⦃⦄⟦⟧]" },
+    { "name": "punctuation.accessor.antt", "match": "\\." },
+    { "name": "constant.numeric.antt", "match": "\\b[0-9]+\\b" },
+    { "name": "entity.name.namespace.antt", "match": "[\\w']+(?:-[\\w']+)*(?=\\.)" },
+    { "name": "variable.other.antt", "match": "[\\w']+(?:-[\\w']+)*" }
+  ]
+}

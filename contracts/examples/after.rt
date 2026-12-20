@@ -1,0 +1,18 @@
+// The implementation still returns the sum.
+#[total]
+pub fn reserve(used: u8, extra: u8) -> u8
+    requires room { used + extra ≤ 15 }
+    ensures lower { used + extra ≤ result }
+    ensures upper {
+        result ≤ used + extra + 1
+    }
+{
+    used + extra
+}
+
+#[total]
+pub fn capacity() -> u8
+    ensures { result ≡ 16 }
+{
+    16
+}
