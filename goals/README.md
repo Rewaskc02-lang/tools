@@ -64,3 +64,7 @@ This mode has its own `rattle-proof-errors/1` schema, with a count and an array 
 ## Development
 
 Run `python3 -m unittest discover -v` in this folder. This independent project parses a human-readable diagnostic format, so recheck the fixtures when upgrading Rattle.
+
+## License
+
+Licensed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for the origin of the Rattle and AnTT diagnostic fixtures.

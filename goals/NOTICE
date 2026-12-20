@@ -1,0 +1,13 @@
+RattleStack Tools
+
+The Rattle Goals repository includes example diagnostics from
+Rattle and AnTT, captured while checking the RattleBench distance and
+earliest examples. The files are goals/fixtures/distance.log and
+goals/fixtures/earliest.log in the Tools repository.
+
+Rattle
+Copyright 2026 Anthropic PBC
+https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56
+
+RattleStack Tools is an independent project and does not bundle the
+Rattle compiler or the AnTT proof assistant.
