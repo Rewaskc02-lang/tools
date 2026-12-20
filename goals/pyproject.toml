@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rattle-goals"
+version = "0.1.0"
+description = "Extract structured open goals from Rattle diagnostics"
+requires-python = ">=3.11"
+readme = "README.md"
+dependencies = []
+
+[project.scripts]
+rattle-goals = "rattle_goals:main"
+
+[tool.setuptools]
+py-modules = ["rattle_goals"]

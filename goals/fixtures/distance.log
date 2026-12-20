@@ -1,0 +1,33 @@
+error: `distance` has goals that its tactic doesn't prove
+ --> distance-bad/src/lib.rt:2:1
+  |
+2 | pub fn distance(a: u8, b: u8) -> u8
+  | ^
+      this-call : ThisCall
+      args : { a : ℕ; b : ℕ; }
+      ranges : { a : args.a < (2 ^ 8); b : args.b < (2 ^ 8); }
+      if-a-b : { is : args.a < args.b; }
+      -- no longer known: if-a-b
+      if-a-b : { value : ℕ; branch :
+      | inl way
+        if-a-b : { is : args.a < args.b; }
+        value-is : if-a-b.value ≡ args.b - args.a
+      | inr way
+        if-a-b : { is : args.b ≤ args.a; }
+        value-is : if-a-b.value ≡ 0
+      }
+      ranges-if-a-b : { value : if-a-b.value < (2 ^ 8); }
+    goal returns-clause-case2, line 6 : ⟦b ≤ a → b + result ≡ a⟧ where a = args.a, b = args.b, result = if-a-b.value
+      -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
+      -- The hypotheses hold, and the goal fails, where it asks for `std.Path.◌≡◌ (Prim.Native.Nat.◌+◌ known.args.b known.if-a-b.value) known.args.a`, at `known.args.a` = `1`, `known.args.b` = `0`
+      -- `known.if-a-b.value` = `0`
+    if a goal is false, fix the code, its contract or an invariant
+    otherwise answer each goal in proofs/, like this:
+      from RattleGenerated.Prelude use ThisTarget
+      mod proofs ⦃this_target : ThisTarget⦄ where
+      from Rattle.submission.crate.needs use distance-returns-clause-case2-goal
+      pub distance-returns-clause-case2 {𝓁} : distance-returns-clause-case2-goal {𝓁}
+      -- A tactic sees inside an `unfoldable` spec only with the line `unfolding NAME` here.
+      distance-returns-clause-case2 known = grind_qf
+
+found 1 error
