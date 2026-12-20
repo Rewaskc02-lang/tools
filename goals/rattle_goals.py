@@ -101,21 +101,82 @@ def render(goals: list[Goal], *, as_json: bool) -> str:
     return "\n".join(output)
 
 
+@dataclass
+class ProofError:
+    path: str
+    line: int
+    column: int
+    message: str
+    expected: str | None = None
+    found: str | None = None
+
+
+def parse_proof_errors(lines: Iterable[str]) -> Iterator[ProofError]:
+    """Read compiler errors attached to AnTT files, including partial diagnostics."""
+    message = None
+    current = None
+    for raw in lines:
+        line = _ANSI.sub("", raw.rstrip("\r\n"))
+        if _END.match(line):
+            if current is not None:
+                yield current
+            current = None
+            message = line[7:] if line.startswith("error: ") else None
+            continue
+        if message is not None and (location := _LOCATION.match(line)):
+            if location[1].endswith(".antt"):
+                current = ProofError(location[1], int(location[2]), int(location[3]), message)
+            message = None
+            continue
+        if current is not None:
+            match = re.fullmatch(r"\s*(expected type|but this has type) `(.*)`\s*", line)
+            if match and match[1] == "expected type":
+                current.expected = match[2]
+            elif match:
+                current.found = match[2]
+    if current is not None:
+        yield current
+
+
+def render_proof_errors(errors: list[ProofError], *, as_json: bool) -> str:
+    if as_json:
+        return json.dumps({
+            "schema": "rattle-proof-errors/1",
+            "count": len(errors),
+            "errors": [asdict(item) for item in errors],
+        }, ensure_ascii=False)
+    if not errors:
+        return "No recognized AnTT errors. Check the compiler exit status separately."
+    output = []
+    for item in errors:
+        output.append(f"{item.path}:{item.line}:{item.column}  {item.message}")
+        if item.expected:
+            output.append(f"  expected  {item.expected}")
+        if item.found:
+            output.append(f"  found     {item.found}")
+    return "\n".join(output)
+
+
 def main(argv=None) -> int:
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("log", nargs="?", type=Path, help="compiler log, default stdin")
     cli.add_argument("--json", action="store_true", help="write one structured JSON object")
-    cli.add_argument("--fail-on-goals", action="store_true", help="exit 1 if any goals were found")
+    cli.add_argument("--proof-errors", action="store_true",
+                     help="show errors attached to AnTT files instead of open goals")
+    cli.add_argument("--fail-on-goals", action="store_true",
+                     help="exit 1 if the selected diagnostic kind was found")
     args = cli.parse_args(argv)
+    reader = parse_proof_errors if args.proof_errors else parse
+    formatter = render_proof_errors if args.proof_errors else render
     try:
         if args.log is None:
-            goals = list(parse(sys.stdin))
+            goals = list(reader(sys.stdin))
         else:
             with args.log.open(encoding="utf-8", errors="replace") as stream:
-                goals = list(parse(stream))
+                goals = list(reader(stream))
     except OSError as exc:
         cli.error(str(exc))
-    print(render(goals, as_json=args.json))
+    print(formatter(goals, as_json=args.json))
     return int(bool(goals) and args.fail_on_goals)
 
 

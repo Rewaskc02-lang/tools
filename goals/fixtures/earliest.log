@@ -1,0 +1,8 @@
+error: computed as far as they go, the two types differ only where one has `(cond (is_le (compare (suc known.args.first) known.args.second)) known.args.first known.args.second)`
+  --> broken/proofs/Lib.antt:10:24
+   |
+10 |     returns = λ known. refl
+   |                        ^^^^
+      (expected) and the other has `known.if-first-second.value` (found)
+      expected type `earliest-ensures-as-written {𝓁} record {} known.this-call known.args.first known.args.second known.if-first-second.value`
+      but this has type `known.if-first-second.value ≡ known.if-first-second.value`

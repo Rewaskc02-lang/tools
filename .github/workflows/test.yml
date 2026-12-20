@@ -14,3 +14,9 @@ jobs:
           persist-credentials: false
       - run: python3 -m unittest discover -s goals
       - run: python3 goals/rattle_goals.py goals/fixtures/distance.log --json
+      - run: python3 goals/rattle_goals.py --proof-errors --json goals/fixtures/earliest.log
+      - name: Smoke-test the installed console entry point
+        run: |
+          python3 -m venv "$RUNNER_TEMP/goals-env"
+          "$RUNNER_TEMP/goals-env/bin/python" -m pip install ./goals
+          "$RUNNER_TEMP/goals-env/bin/rattle-goals" --proof-errors goals/fixtures/earliest.log

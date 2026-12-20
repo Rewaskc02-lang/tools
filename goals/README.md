@@ -48,6 +48,19 @@ The `rattle-goals/1` JSON object has a count and a list of goals. Each goal has 
 
 Only named, unsigned decimal inputs are extracted. Values are strings to avoid losing precision. Some values are partial or depend on an abstract proof context. They need not form a runnable counterexample. The parser never runs input as a program.
 
+## Inspect AnTT errors
+
+A handwritten proof can fail before Rattle reports any open goals. Select `--proof-errors` to read diagnostics that point into `.antt` files:
+
+```sh
+rattle-goals --proof-errors fixtures/earliest.log
+rattle-goals --proof-errors --json fixtures/earliest.log
+```
+
+The [second fixture](fixtures/earliest.log) is a return-type mismatch from the RattleBench repair pilot. The compiler reports two distinct terms. The reader preserves both when available. For truncated diagnostic blocks, missing types are represented by JSON null.
+
+This mode has its own `rattle-proof-errors/1` schema, with a count and an array named `errors`. Each record gives the path, line, column, message, expected type and found type. Import `parse_proof_errors` for streaming use in Python. With this mode, `--fail-on-goals` exits 1 for recognized AnTT errors. The default goals mode is unchanged.
+
 ## Development
 
 Run `python3 -m unittest discover -v` in this folder. This independent project parses a human-readable diagnostic format, so recheck the fixtures when upgrading Rattle.
