@@ -1,3 +1,5 @@
+<a href="https://github.com/rattle-stack"><img src=".github/brand/rattlestack.png" width="88" height="88" alt="RattleStack"></a>
+
 # RattleStack Tools
 
 Standalone developer utilities for [Rattle](https://github.com/anthropics/rattle) and AnTT.
