@@ -96,6 +96,53 @@ test('Rattle distinguishes code from logic, labels and tuple fields', () => {
   scoped(lines[7], 'as', 'keyword.operator.cast.rattle')
 })
 
+test('Rattle highlights floating types and inner or outer total attributes', () => {
+  const lines = tokenize('rattle', [
+    '#![total]',
+    '#[total]',
+    'pub fn widen(x: f32) -> f64 { x as f64 }',
+    'let half: MaybeNan<f32> = 0.5;',
+    'let value = f64::from_bits(bits);',
+    'let rsqrt_f32 = of_f32(x); // f32 0.5 #![total]'
+  ].join('\n'))
+  scoped(lines[0], '#![', 'punctuation.definition.attribute.begin.rattle')
+  scoped(lines[1], '#[', 'punctuation.definition.attribute.begin.rattle')
+  for (const line of lines.slice(0, 2)) scoped(line, 'total', 'entity.other.attribute-name.rattle')
+  scoped(lines[2], 'f32', 'storage.type.primitive.rattle')
+  scoped(lines[2], 'f64', 'storage.type.primitive.rattle')
+  scoped(lines[3], 'f32', 'storage.type.primitive.rattle')
+  scoped(lines[3], '0.5', 'constant.numeric.rattle')
+  scoped(lines[4], 'f64', 'storage.type.primitive.rattle')
+  assert.ok(!lines[5].some(t => t.scope === 'storage.type.primitive.rattle'))
+  scoped(lines[5], '// f32 0.5 #![total]', 'comment.line.double-slash.rattle')
+})
+
+test('Rattle keeps decimals, exponents, separators and type suffixes in one token', () => {
+  const literals = [
+    '1.0', '0.5', '1.5', '4.', '0.5f32', '1.0f64', '2f32', '1e6', '2E-8',
+    '3.25e+4f64', '1_024.5_0e-10_f32', '0x5f37_59df', '0x7ff8000000000000',
+    '0xFFu8', '0b1100_0011u8', '42_i32', '1_000u64', '256'
+  ]
+  const [line] = tokenize('rattle', literals.join(', '))
+  assert.deepEqual(line.filter(t => t.scope === 'constant.numeric.rattle').map(t => t.text), literals)
+  assert.ok(!line.some(t => t.scope === 'variable.other.member.rattle'))
+})
+
+test('Rattle tuple projections, ranges and method calls remain distinct from decimals', () => {
+  const lines = tokenize('rattle', [
+    'ensures range { result.0.1 ≡ 0.5 × valid }',
+    'let x = (pair.2, -1.25e-3f64).0;',
+    'let bits = 1.0f32.to_bits();',
+    'let span = 0..10;'
+  ].join('\n'))
+  const values = scope => lines.map(line => line.filter(t => t.scope === scope).map(t => t.text))
+  assert.deepEqual(values('variable.other.member.rattle'), [['0', '1'], ['2', '0'], [], []])
+  assert.deepEqual(values('constant.numeric.rattle'), [['0.5'], ['1.25e-3f64'], ['1.0f32'], ['0', '10']])
+  scoped(lines[0], '×', 'keyword.operator.logical.rattle')
+  scoped(lines[1], '-', 'keyword.operator.rattle')
+  scoped(lines[2], 'to_bits', 'support.function.rattle')
+})
+
 test('comments and strings suppress false keywords and braces', () => {
   const lines = tokenize('rattle', [
     '//! pub fn hidden()',

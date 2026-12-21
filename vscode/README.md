@@ -4,6 +4,8 @@ Edit [Rattle](https://github.com/anthropics/rattle) programs in `.rt` files and 
 
 This is an independent RattleStack extension. It has no runtime dependencies or activation code. Opening a file never launches a compiler. Highlighting describes the syntax seen in RattleStack Core and RattleBench, and does not type-check code or verify proofs.
 
+In [Core math](https://github.com/rattle-stack/core/tree/main/math), the grammar recognizes `f32` and `f64` in type arguments and paths such as `f32::from_bits`. It highlights each literal (`0.5`, `1.0f32`, `2.5e-4f64`) as one number and keeps tuple fields such as `result.0` separate. Both `#[total]` and the crate-level `#![total]` are recognized.
+
 ## Install locally
 
 Use VS Code 1.85 or later. If you already have the VSIX, choose **Extensions → … → Install from VSIX…** and select it.

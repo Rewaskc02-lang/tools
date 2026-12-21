@@ -5,7 +5,7 @@
     { "include": "#comments" },
     {
       "name": "meta.attribute.rattle",
-      "begin": "#\\[",
+      "begin": "#!?\\[",
       "beginCaptures": { "0": { "name": "punctuation.definition.attribute.begin.rattle" } },
       "end": "\\]",
       "endCaptures": { "0": { "name": "punctuation.definition.attribute.end.rattle" } },
@@ -70,13 +70,20 @@
       "patterns": [
         { "include": "#string" },
         { "name": "keyword.control.rattle", "match": "\\b(?:if|else|return|for|loop|while|break|continue|match)\\b" },
-        { "name": "storage.type.primitive.rattle", "match": "\\b(?:[ui](?:8|16|32|64|128|size)|bool)\\b" },
+        { "name": "storage.type.primitive.rattle", "match": "\\b(?:[ui](?:8|16|32|64|128|size)|f32|f64|bool)\\b" },
         { "name": "constant.language.boolean.rattle", "match": "\\b(?:true|false)\\b" },
         { "name": "keyword.operator.cast.rattle", "match": "\\bas\\b" },
-        { "name": "keyword.operator.logical.rattle", "match": "[≤≥≡≠→∧∨¬∀∃↔]" },
+        { "name": "keyword.operator.logical.rattle", "match": "[≤≥≡≠→∧∨¬∀∃↔×]" },
         { "name": "keyword.operator.rattle", "match": "->|==|!=|<=|>=|&&|\\|\\||[-+*/%<>=!&|^]" },
-        { "name": "variable.other.member.rattle", "match": "(?<=\\.)[0-9]+\\b" },
-        { "name": "constant.numeric.rattle", "match": "\\b(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|[0-9][0-9_]*)\\b" },
+        { "name": "variable.other.member.rattle", "match": "(?<!\\.\\.)(?<=\\.)[0-9]+\\b" },
+        {
+          "name": "constant.numeric.rattle",
+          "match": "\\b[0-9][0-9_]*(?:\\.(?![.\\w])|(?:\\.[0-9][0-9_]*)?(?:[eE][+-]?[0-9][0-9_]*)?(?:f32|f64)?\\b)"
+        },
+        {
+          "name": "constant.numeric.rattle",
+          "match": "\\b(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|[0-9][0-9_]*)(?:[ui](?:8|16|32|64|128|size))?\\b"
+        },
         { "name": "entity.name.namespace.rattle", "match": "\\b[A-Za-z_][A-Za-z_0-9]*(?=::)" },
         { "name": "support.function.rattle", "match": "\\b[A-Za-z_][A-Za-z_0-9]*(?=\\s*\\()" },
         { "name": "punctuation.accessor.rattle", "match": "::|\\." }

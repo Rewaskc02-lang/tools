@@ -12,6 +12,19 @@ HERE = Path(__file__).resolve().parent
 BEFORE = "examples/before.rt"
 AFTER = "examples/after.rt"
 PROVIDER = "examples/provider.txt"
+MATH = """//! A self-contained fixture for floating-point declarations.
+#![total]
+use core::num::MaybeNan;
+ghost { from Example.Float use single, double };
+ghost {
+    from Example.Numbers.Round use canonical // } ignored
+};
+#[total]
+pub fn normalize(x: f32) -> f32
+    ensures rounded { canonical single result ≡ canonical single x }
+{ x }
+fn pass(x: MaybeNan < /* precision */ f64 >) -> MaybeNan<f64> { x }
+"""
 
 
 def run(*args, data=b""):
@@ -24,6 +37,76 @@ def run(*args, data=b""):
 
 
 class ParseTests(unittest.TestCase):
+    def test_file_context_and_floating_types_round_trip(self):
+        public, private = parse(MATH)
+        self.assertEqual(public.signature.attributes, ("total",))
+        self.assertEqual(private.signature.attributes, ())
+        self.assertEqual(private.signature.parameters, (Parameter("x", "MaybeNan<f64>"),))
+        self.assertEqual(private.signature.return_type, "MaybeNan<f64>")
+        self.assertEqual(public.span.start.line, 8)
+        for fn in (public, private):
+            self.assertEqual(fn.crate_attributes[0].name, "total")
+            self.assertEqual(fn.ghost_imports[0].names, ("single", "double"))
+            self.assertEqual(fn.ghost_imports[1].module, "Example.Numbers.Round")
+            self.assertEqual(fn.ghost_imports[1].names, ("canonical",))
+            for item in (*fn.crate_attributes, *fn.ghost_imports, fn):
+                original = MATH[item.span.start.offset : item.span.end.offset]
+                self.assertEqual(item.text, original)
+            self.assertNotIn("ghost", fn.text)
+            (stub,) = parse(fn.as_stub())
+            self.assertTrue(stub.stub)
+            self.assertEqual(stub, fn)
+
+    def test_nested_tuple_and_qualified_maybe_nan(self):
+        source = "fn pair(x: (MaybeNan<f32>, f64)) -> (core::num::MaybeNan<f64>, u8);"
+        (fn,) = parse(source)
+        self.assertEqual(fn.signature.parameters[0].type, "(MaybeNan<f32>, f64)")
+        self.assertEqual(fn.signature.return_type, "(core::num::MaybeNan<f64>, u8)")
+
+    def test_rejects_unrecognized_or_ambiguous_directives(self):
+        for prefix in (
+            "ghost { fn hidden() {} };",
+            "ghost { from A use a; fn hidden() {} };",
+            "ghost { from A use a }",
+            "ghost { from A use a };;",
+            "ghost { from A.B use };",
+            "ghost { from A. use a };",
+            "ghost { from A::B use a };",
+            "ghost { from A use * };",
+            "ghost { from A use a, };",
+            "ghost { from A use a as alias };",
+            "ghost { from A use a, a };",
+            "ghost { from A use a }; ghost { from B use a };",
+            "fn prior() {} ghost { from A use a };",
+            "#![total] #![total]",
+            "use ordinary::value; #![total]",
+            "fn prior() {} #![total]",
+            "#![partial]",
+            "#![total(extra)]",
+        ):
+            with self.subTest(prefix=prefix):
+                with self.assertRaisesRegex(ContractError, r"^math\.rt:1:\d+: "):
+                    parse(prefix + " pub fn ok() {}", "math.rt")
+
+    def test_rejects_other_generics_and_invalid_float_arguments(self):
+        for name in (
+            "MaybeNan",
+            "MaybeNan<>",
+            "MaybeNan<u32>",
+            "MaybeNan<T>",
+            "MaybeNan<f32, f64>",
+            "MaybeNan<f64",
+            "MaybeNan<MaybeNan<f32>>",
+            "Other<f32>",
+            "other::MaybeNan<f32>",
+            "MaybeNan<f32>::Inner",
+        ):
+            with self.subTest(name=name):
+                with self.assertRaises(ContractError):
+                    parse(f"fn f(x: {name}) {{}}")
+                with self.assertRaises(ContractError):
+                    parse(f"fn f() -> {name};")
+
     def test_grouped_imports_attributes_and_tuple_types(self):
         source = """
             use bytes::{read, write,};
@@ -142,6 +225,31 @@ class ParseTests(unittest.TestCase):
 
 
 class DiffTests(unittest.TestCase):
+    def test_changed_file_directives_apply_to_each_function(self):
+        before = parse(MATH)
+        for old, new, field in (
+            ("#![total]", "", "crate_attributes"),
+            ("Example.Float", "Other.Float", "ghost_imports"),
+            ("single, double", "single, half", "ghost_imports"),
+            ("single, double", "double, single", "ghost_imports"),
+        ):
+            with self.subTest(new=new):
+                changes = compare(before, parse(MATH.replace(old, new)))
+                self.assertEqual([change.name for change in changes], ["normalize", "pass"])
+                self.assertTrue(all(change.fields == (field,) for change in changes))
+
+    def test_context_formatting_is_ignored_but_precision_is_compared(self):
+        before = parse(MATH)
+        reformatted = (
+            MATH.replace("#![total]", "#![ total ]")
+            .replace("Example.Float", "Example /* spec */ . Float")
+            .replace("MaybeNan < /* precision */ f64 >", "MaybeNan<f64>")
+        )
+        self.assertEqual(compare(before, parse(reformatted)), ())
+        (change,) = compare(before, parse(reformatted.replace("f64", "f32")))
+        self.assertEqual(change.name, "pass")
+        self.assertEqual(change.fields, ("parameters", "return_type"))
+
     def test_layout_imports_comments_bodies_and_function_order_are_ignored(self):
         before = """
             use foo::bar;
@@ -209,6 +317,47 @@ class DiffTests(unittest.TestCase):
 
 
 class CommandTests(unittest.TestCase):
+    def test_public_list_and_show_retain_file_context(self):
+        result = run("list", "-", "--public", "--json", data=MATH.encode())
+        self.assertEqual(result.returncode, 0)
+        (summary,) = json.loads(result.stdout)["functions"]
+        self.assertEqual(summary["name"], "normalize")
+        self.assertEqual(summary["crate_attributes"][0]["name"], "total")
+        self.assertEqual(summary["ghost_imports"][0]["names"], ["single", "double"])
+        self.assertEqual(summary["ghost_imports"][1]["span"]["start"]["line"], 5)
+        full = run("list", "-", data=MATH.encode())
+        self.assertEqual(full.returncode, 0)
+        self.assertIn(b"#![total] fn pass(x: MaybeNan<f64>) -> MaybeNan<f64>", full.stdout)
+        for fn in parse(MATH):
+            stub = run("show", "-", fn.name, data=MATH.encode())
+            self.assertEqual(stub.returncode, 0)
+            self.assertEqual(parse(stub.stdout.decode()), (fn,))
+
+    def test_unsupported_private_generic_cannot_hide_behind_public_filter(self):
+        invalid = MATH.replace("MaybeNan<f64>", "MaybeNan<T>").encode()
+        result = run("list", "-", "--public", "--json", data=invalid)
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, b"")
+        self.assertIn(b"expected f32 or f64", result.stderr)
+
+    def test_diff_reports_context_edits_and_import_scope(self):
+        prefix = b"#![total]\nghost { from Example.Float use single };\n"
+        revision = prefix + (HERE / BEFORE).read_bytes()
+        result = run("diff", BEFORE, "-", data=revision)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(b"+    1  #![total]", result.stdout)
+        self.assertIn(b"+    2  ghost { from Example.Float use single };", result.stdout)
+        self.assertIn(b"imported definitions", result.stdout)
+        report = run("diff", BEFORE, "-", "--json", data=revision)
+        self.assertEqual(report.returncode, 1)
+        info = json.loads(report.stdout)
+        self.assertIn("imported definitions", info["import_scope"])
+        self.assertEqual(info["count"], 2)
+        for change in info["changes"]:
+            self.assertEqual(change["fields"], ["crate_attributes", "ghost_imports"])
+            self.assertEqual(change["before"]["ghost_imports"], [])
+            self.assertEqual(change["after"]["ghost_imports"][0]["module"], "Example.Float")
+
     def test_lists_compact_summaries(self):
         result = run("list", PROVIDER)
         self.assertEqual(result.returncode, 0)

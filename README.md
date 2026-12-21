@@ -49,6 +49,15 @@ python3 contracts/rattle_contracts.py diff contracts/examples/before.rt contract
 
 A caller asking for 16 slots no longer meets the precondition. A caller asking for six could receive seven under the new guarantee, even though today's function still returns six. The diff exits 1 for a change and 2 for an error. It compares declarations syntactically. A compiler check is still necessary.
 
+The [math library](https://github.com/rattle-stack/core/tree/main/math) uses `f32`, `f64`, `MaybeNan` and AnTT imports. If you have adjacent Tools and Core checkouts, try the following from Tools.
+
+```sh
+python3 contracts/rattle_contracts.py list ../core/math/src/lib.rt --public
+python3 contracts/rattle_contracts.py show ../core/math/src/lib.rt rsqrt_f32
+```
+
+The second command includes the file’s ghost imports so you can see the meanings the signature depends on. Imported definitions still need separate review.
+
 ## Install just what you use
 
 Install one folder or combine the three in a virtual environment. From this checkout on macOS or Linux:

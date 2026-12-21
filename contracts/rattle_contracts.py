@@ -60,6 +60,21 @@ class Clause:
 
 
 @dataclass(frozen=True)
+class CrateAttribute:
+    name: str
+    text: str = field(compare=False)
+    span: Span = field(compare=False)
+
+
+@dataclass(frozen=True)
+class GhostImport:
+    module: str
+    names: tuple[str, ...]
+    text: str = field(compare=False)
+    span: Span = field(compare=False)
+
+
+@dataclass(frozen=True)
 class Function:
     name: str
     signature: Signature
@@ -67,6 +82,13 @@ class Function:
     stub: bool = field(compare=False)
     text: str = field(compare=False)
     span: Span = field(compare=False)
+    crate_attributes: tuple[CrateAttribute, ...] = ()
+    ghost_imports: tuple[GhostImport, ...] = ()
+
+    def as_stub(self) -> str:
+        """Include file-level contract context without changing the original header span."""
+        prefix = [item.text for item in (*self.crate_attributes, *self.ghost_imports)]
+        return "\n".join([*prefix, self.text + ";"])
 
 
 @dataclass(frozen=True)
@@ -98,7 +120,11 @@ _TOKEN = re.compile(
 _COMMENT = re.compile(r"/\*|\*/")
 _NAME = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
 _PAIRS = {"(": ")", "{": "}", "[": "]"}
-_KEYWORDS = {"fn", "pub", "use", "requires", "ensures"}
+_KEYWORDS = {"fn", "pub", "use", "requires", "ensures", "ghost"}
+_IMPORT_SCOPE = (
+    "Ghost imports are compared by module and names. "
+    "Ordinary use imports and imported definitions are not compared."
+)
 
 
 class _Parser:
@@ -206,6 +232,30 @@ class _Parser:
             self.name("import name")
         self.expect(";")
 
+    def ghost_import(self, bound: set[str]) -> GhostImport:
+        """Only accept an explicit list of names from one dotted module."""
+        start = self.current.start
+        self.expect("ghost")
+        self.expect("{")
+        self.expect("from")
+        module = self.name("ghost module name")
+        while self.accept("."):
+            module += "." + self.name("ghost module name")
+        self.expect("use")
+        names = []
+        while True:
+            token = self.current
+            name = self.name("ghost import name")
+            if name in bound:
+                self.fail(f"duplicate ghost import {name!r}", token.start)
+            bound.add(name)
+            names.append(name)
+            if not self.accept(","):
+                break
+        self.expect("}")
+        self.expect(";")
+        return GhostImport(module, tuple(names), *self.excerpt(start))
+
     def type_name(self, depth: int = 0) -> str:
         if depth > 64:
             self.fail("type nesting exceeds 64 levels")
@@ -222,6 +272,15 @@ class _Parser:
         name = self.name("type name")
         while self.accept("::"):
             name += "::" + self.name("type name")
+        if name in {"MaybeNan", "core::num::MaybeNan"}:
+            self.expect("<")
+            if self.current.value not in {"f32", "f64"}:
+                self.fail("expected f32 or f64 as the MaybeNan argument")
+            name += f"<{self.current.value}>"
+            self.index += 1
+            self.expect(">")
+        elif self.current.value == "<":
+            self.fail(f"unsupported generic type {name!r}")
         return name
 
     def signature(self) -> tuple[str, Signature]:
@@ -268,7 +327,9 @@ class _Parser:
         expr = self.source[opening.end : self.tokens[self.index - 1].start].strip()
         return Clause(keyword.value, label, expr, *self.excerpt(keyword.start), terms)
 
-    def function(self) -> Function:
+    def function(
+        self, attributes: tuple[CrateAttribute, ...], imports: tuple[GhostImport, ...]
+    ) -> Function:
         start = self.current.start
         name, signature = self.signature()
         clauses = []
@@ -289,17 +350,33 @@ class _Parser:
             if self.current.value != "{":
                 self.fail("expected a clause, function body '{...}' or provider stub ';'")
             self.group()
-        return Function(name, signature, tuple(clauses), stub, text, span)
+        return Function(name, signature, tuple(clauses), stub, text, span, attributes, imports)
 
     def parse(self) -> tuple[Function, ...]:
         functions = {}
+        attributes = ()
+        imports = []
+        bound = set()
         while self.current.value:
+            if self.current.value == "#" and self.tokens[self.index + 1].value == "!":
+                if self.index:
+                    self.fail("crate attribute must be first and appear only once")
+                start = self.current.start
+                for token in ("#", "!", "[", "total", "]"):
+                    self.expect(token)
+                attributes = (CrateAttribute("total", *self.excerpt(start)),)
+                continue
             if self.accept("use"):
                 self.use()
                 continue
+            if self.current.value == "ghost":
+                if functions:
+                    self.fail("ghost imports must precede function declarations")
+                imports.append(self.ghost_import(bound))
+                continue
             if self.current.value not in {"#", "pub", "fn"}:
                 self.fail(f"unsupported top-level item {self.current.value!r}")
-            function = self.function()
+            function = self.function(attributes, tuple(imports))
             if function.name in functions:
                 self.fail(f"duplicate function {function.name!r}", function.span.start.offset)
             functions[function.name] = function
@@ -319,6 +396,10 @@ def _changed_fields(before: Function, after: Function) -> tuple[str, ...]:
         for key in ("public", "attributes", "parameters", "return_type")
         if getattr(before.signature, key) != getattr(after.signature, key)
     ]
+    if before.crate_attributes != after.crate_attributes:
+        fields.append("crate_attributes")
+    if before.ghost_imports != after.ghost_imports:
+        fields.append("ghost_imports")
     if before.clauses != after.clauses:
         groups = [
             kind
@@ -351,7 +432,8 @@ def compare(before: Sequence[Function], after: Sequence[Function]) -> tuple[Chan
 
 def _summary(path: str, function: Function) -> str:
     sig = function.signature
-    prefix = "".join(f"#[{attr}] " for attr in sig.attributes)
+    prefix = "".join(f"#![{attr.name}] " for attr in function.crate_attributes)
+    prefix += "".join(f"#[{attr}] " for attr in sig.attributes)
     if sig.public:
         prefix += "pub "
     params = ", ".join(f"{p.name}: {p.type}" for p in sig.parameters)
@@ -359,19 +441,36 @@ def _summary(path: str, function: Function) -> str:
     requires = sum(c.kind == "requires" for c in function.clauses)
     ensures = len(function.clauses) - requires
     suffix = "  [stub]" if function.stub else ""
+    if function.ghost_imports:
+        suffix += f"  [ghost imports: {len(function.ghost_imports)}]"
     return (
         f"{path}:{function.span.start.line}  {prefix}fn {function.name}({params}){result}"
         f"  {requires} requires, {ensures} ensures{suffix}"
     )
 
 
-def _marked(sign: str, fragment: Function | Signature | Clause) -> Iterator[str]:
+def _marked(
+    sign: str, fragment: CrateAttribute | GhostImport | Signature | Clause
+) -> Iterator[str]:
     start = fragment.span.start
     for number, text in enumerate(fragment.text.splitlines(), start.line):
         if number > start.line:
             indent = min(start.column - 1, len(text) - len(text.lstrip(" \t")))
             text = text[indent:]
         yield f"{sign} {number:>4}  {text}"
+
+
+def _fragments(
+    function: Function | None,
+) -> tuple[CrateAttribute | GhostImport | Signature | Clause, ...]:
+    if function is None:
+        return ()
+    return (
+        *function.crate_attributes,
+        *function.ghost_imports,
+        function.signature,
+        *function.clauses,
+    )
 
 
 def _render_diff(old: str, new: str, changes: Sequence[Change]) -> Iterator[str]:
@@ -383,25 +482,14 @@ def _render_diff(old: str, new: str, changes: Sequence[Change]) -> Iterator[str]
     for change in changes:
         fields = f" ({', '.join(change.fields)})" if change.fields else ""
         yield f"@@ {change.name} {change.kind}{fields} @@"
-        left, right = change.before, change.after
-        if left is None:
-            assert right is not None
-            yield from _marked("+", right)
-        elif right is None:
-            yield from _marked("-", left)
-        else:
-            if left.signature != right.signature:
-                yield from _marked("-", left.signature)
-                yield from _marked("+", right.signature)
-            if left.clauses == right.clauses:
-                continue
-            matcher = SequenceMatcher(None, left.clauses, right.clauses, autojunk=False)
-            for tag, a, b, c, d in matcher.get_opcodes():
-                if tag != "equal":
-                    for clause in left.clauses[a:b]:
-                        yield from _marked("-", clause)
-                    for clause in right.clauses[c:d]:
-                        yield from _marked("+", clause)
+        left, right = _fragments(change.before), _fragments(change.after)
+        matcher = SequenceMatcher(None, left, right, autojunk=False)
+        for tag, a, b, c, d in matcher.get_opcodes():
+            if tag != "equal":
+                for part in left[a:b]:
+                    yield from _marked("-", part)
+                for part in right[c:d]:
+                    yield from _marked("+", part)
 
 
 def _read(path: str, public: bool) -> tuple[Function, ...]:
@@ -426,17 +514,21 @@ def _run(args: argparse.Namespace) -> int:
     if args.command == "diff":
         if args.old == args.new == "-":
             raise ContractError("only one input can be stdin")
-        changes = compare(_read(args.old, args.public), _read(args.new, args.public))
+        old, new = _read(args.old, args.public), _read(args.new, args.public)
+        changes = compare(old, new)
         if args.json:
             report.update(
                 old=args.old,
                 new=args.new,
+                import_scope=_IMPORT_SCOPE,
                 count=len(changes),
                 changes=[_record(c) for c in changes],
             )
         else:
             for line in _render_diff(args.old, args.new, changes):
                 print(line)
+            if any(fn.ghost_imports for fn in (*old, *new)):
+                print(_IMPORT_SCOPE)
         status = int(bool(changes))
     else:
         functions = _read(args.file, args.public)
@@ -449,7 +541,7 @@ def _run(args: argparse.Namespace) -> int:
                 path=args.file, count=len(functions), functions=[_record(f) for f in functions]
             )
         elif args.command == "show":
-            print(functions[0].text + ";")
+            print(functions[0].as_stub())
         else:
             for function in functions:
                 print(_summary(args.file, function))
@@ -471,7 +563,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     listing = commands.add_parser("list", help="list functions with clause counts")
     show = commands.add_parser("show", help="print one function as a provider stub")
-    diff = commands.add_parser("diff", help="compare headers by name, ignoring bodies")
+    diff = commands.add_parser(
+        "diff", help="compare headers by name, ignoring bodies", epilog=_IMPORT_SCOPE
+    )
     for command in (parser, listing, show, diff):
         command.add_argument(
             "--json",

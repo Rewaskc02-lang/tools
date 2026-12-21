@@ -1,6 +1,6 @@
 # Rattle Contracts
 
-Review the signatures and `requires` and `ensures` clauses in one Rattle file,
+Review function signatures, `requires` clauses and `ensures` clauses in one Rattle file,
 or compare two versions of a library. The reader accepts source files and
 semicolon-terminated provider stubs like those in
 [RattleBench](https://github.com/rattle-stack/rattlebench). It runs offline
@@ -49,7 +49,7 @@ in place of `rattle-contracts` without installing anything.
 | Command | Output |
 | --- | --- |
 | `rattle-contracts list FILE` | One summary per function in source order, including its location, signature, clause counts and stub marker |
-| `rattle-contracts show FILE NAME` | One header in its original formatting, followed by `;` so it can be read as a stub |
+| `rattle-contracts show FILE NAME` | A standalone review stub containing the crate attribute, ghost imports, and original function header followed by `;` |
 | `rattle-contracts diff OLD NEW` | Added, removed and modified functions, sorted by name, with changed headers and clauses |
 
 Add `--public` to include only `pub fn` declarations. By default private
@@ -72,6 +72,28 @@ rattle-contracts diff --json examples/before.rt examples/after.rt
 Errors go to stderr, with a path, line and column for parse errors. There is
 no partial report when parsing fails.
 
+## Review a floating-point declaration
+
+Version 0.2.0 reads the floating-point signatures and ghost imports used by
+RattleStack Core's math library. This example runs without a Core checkout.
+
+```sh
+python3 rattle_contracts.py show - sample <<'RATTLE' | python3 rattle_contracts.py list -
+#![total]
+use core::num::MaybeNan;
+ghost { from Example.Float use canonical, single };
+pub fn sample(x: MaybeNan<f32>) -> MaybeNan<f32>
+    ensures same { canonical single result ≡ canonical single x }
+{ x }
+RATTLE
+```
+
+`show` includes `#![total]` and the ghost import before the function so the
+reader can recover the same declarations when it reads the stub. A file with
+several stubs needs just one shared preamble at its beginning. Ordinary `use`
+imports are omitted. A review stub can refer to names whose definitions are
+unavailable, and the reader performs no name resolution.
+
 ## What the diff compares
 
 Functions match by exact name within one file on each side. A rename produces
@@ -80,29 +102,41 @@ parameter names and types, return type, clause kinds, labels, order and expressi
 tokens. It preserves repeated unnamed clauses. Rewriting `x + y` as `y + x`
 counts as a change.
 
+The leading crate attribute and ordered ghost imports are part of every
+function's contract context. Changing a ghost module, its imported names or
+their order flags every selected function, including those that may never
+use the changed names. A change to `#![total]` is reported separately from
+one to a function's `#[total]` attribute.
+
 The comparison ignores implementation bodies, the distinction between a stub
-and a definition, function order, imports, comments, layout and trailing commas
+and a definition, function order, ordinary `use` imports, comments, layout and trailing commas
 in parameter lists and multi-element tuple types. Whitespace that splits a token
-still matters. Changes to imported definitions, implementations or proofs can
-affect callers even when the diff is empty.
+still matters. Changing an imported definition, including a ghost definition,
+can affect callers even when the diff is empty. Check the corresponding
+dependencies and proofs separately.
 
 ## JSON and Python
 
 `--json` emits a `rattle-contracts/1` object. Every report includes `command`,
 `public` and `count`. List and show include `path` and `functions`. Diff includes
-`old` and `new` paths and a `changes` array. Each change has `name`, `kind`
+`old` and `new` paths, an `import_scope` explanation and a `changes` array.
+Each change has `name`, `kind`
 (`added`, `removed` or `modified`), changed `fields`, and full `before` and
 `after` records. An absent side is JSON `null`.
 
-A function contains `name`, `signature`, ordered `clauses`, `stub`, `text` and
-`span`. Signatures include `public`, `attributes`, `parameters` with `name` and
+A function contains `name`, `signature`, ordered `clauses`, `stub`, `text`,
+`span` and the arrays `crate_attributes` and `ghost_imports`. Each crate
+attribute has a `name`, and each ghost import has a `module` and ordered
+`names`. Signatures include `public`, `attributes`, `parameters` with `name` and
 `type`, and `return_type`. A missing return annotation is `null`. Each clause
 contains `kind`, optional `label` and the `expression` inside its braces with
 only outer whitespace trimmed.
 
-Functions, signatures and clauses retain the original `text` and `span`.
+Crate attributes, ghost imports, functions, signatures and clauses retain the
+original `text` and `span`.
 A function spans the first attribute or declaration keyword through the last
-clause or signature token. The body and terminating semicolon are excluded.
+clause or signature token. The file preamble, body and terminating semicolon
+are excluded. Use `function.as_stub()` to include the contract context and `;`.
 Comments inside this range are preserved. Start and end positions have one-based
 `line` and `column` and a zero-based Unicode code point `offset`. The end is
 exclusive. Tabs count as one character, and CRLF is preserved.
@@ -119,6 +153,7 @@ for change in compare(old, new):
 
 clause = old[0].clauses[0]
 assert source[clause.span.start.offset:clause.span.end.offset] == clause.text
+assert parse(old[0].as_stub()) == (old[0],)
 ```
 
 ## Supported subset
@@ -126,10 +161,17 @@ assert source[clause.span.start.offset:clause.span.end.offset] == clause.text
 - One or more top-level functions, with simple `use` paths or grouped imports,
   ASCII names, optional `pub`, simple attributes like `#[total]`, named typed
   parameters, path types, tuple types and optional return annotations.
+- One optional `#![total]` at the start of the file. Ghost imports must precede
+  functions and have the form `ghost { from Module.Path use a, b };`. The
+  module path has one or more identifiers. Imported names must be explicit
+  and unique across ghost imports. No aliases, wildcards or other ghost code
+  are supported.
+- `MaybeNan<f32>` and `MaybeNan<f64>` in parameter and return types, including
+  tuple elements. Both accept the explicit `core::num::` prefix.
 - Named or unnamed, possibly multiline `requires` and `ensures` clauses, followed
   by a balanced body or `;`. A missing terminator is an error. The reader handles
   `//` comments, nested `/* ... */` comments and quoted literals.
-- Unsupported items such as modules, generics, methods and conditional attributes
+- Unsupported items such as modules, other generics, methods and conditional attributes
   cause an error. Empty inputs, bare body fragments, duplicate functions,
   duplicate labels of the same kind, empty clauses and unmatched delimiters
   also cause errors.
@@ -140,7 +182,7 @@ names, interpret AnTT, validate every possible syntax error, execute input or
 run the Rattle compiler. Use the compiler to check actual programs and proofs.
 
 Run `python3 -m unittest discover -v` from this directory to test the parser,
-the comparison rules and the command-line interface.
+the comparison rules and the command-line interface. The tests are self-contained.
 
 ## License
 
