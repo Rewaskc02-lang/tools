@@ -34,17 +34,30 @@ jobs:
           path: dist/
           if-no-files-found: error
 
+  # One job per package. PyPI needs a distinct publisher setting for each new
+  # project, so each package has its own environment.
   pypi:
     needs: build
     runs-on: ubuntu-24.04
-    environment: pypi
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { package: rattle_contracts, environment: pypi }
+          - { package: rattle_goals, environment: pypi-goals }
+          - { package: rattle_init, environment: pypi-init }
+    environment: ${{ matrix.environment }}
     permissions:
       id-token: write
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: dist
-          path: dist/
+          path: all/
+      - name: Keep only this package's archives
+        env:
+          PACKAGE: ${{ matrix.package }}
+        run: mkdir dist && mv all/"$PACKAGE"-* dist/ && ls dist
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086
         with:
           skip-existing: true
