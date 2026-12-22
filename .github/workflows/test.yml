@@ -28,6 +28,9 @@ jobs:
           python -m pip wheel --no-deps ./goals ./contracts ./init -w "$RUNNER_TEMP/wheels"
           python -m pip install --no-index --no-deps "$RUNNER_TEMP"/wheels/*.whl
           python ci/check_installed.py
+          rattle-pack init/examples/sample_data/rattle-package.json --out "$RUNNER_TEMP/sample-data"
+          rattle-add --catalog "$RUNNER_TEMP/sample-data/catalog.json" --list --json
+          rattle-add --catalog "$RUNNER_TEMP/sample-data/catalog.json" --print wire --json
           rattle-goals --json goals/fixtures/distance.log
           rattle-goals --proof-errors --json goals/fixtures/earliest.log
           rattle-goals --baseline goals/fixtures/distance.log --fail-on-new goals/fixtures/distance.log
@@ -42,6 +45,12 @@ jobs:
           rattle-add --check --json
           rattle-add spans
           rattle-check --dry-run --json
+      - name: Keep the independent sample module and catalog
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rattle-sample-data
+          path: ${{ runner.temp }}/sample-data/
+          if-no-files-found: error
       - name: Upload installable wheels
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

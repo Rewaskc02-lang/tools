@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rattle-init"
-version = "0.2.0"
-description = "Create Rattle libraries, add pinned Core targets and check builds with Bazel"
+version = "0.3.0"
+description = "Create, package and check Rattle libraries with versioned Bazel dependencies"
 requires-python = ">=3.11"
 readme = "README.md"
 license = "Apache-2.0"
@@ -22,6 +22,7 @@ Issues = "https://github.com/rattle-stack/tools/issues"
 rattle-init = "rattle_init:main"
 rattle-add = "rattle_add:main"
 rattle-check = "rattle_check:main"
+rattle-pack = "rattle_pack:main"
 
 [tool.setuptools]
-py-modules = ["rattle_init", "rattle_add", "rattle_check"]
+py-modules = ["rattle_init", "rattle_add", "rattle_check", "rattle_catalog", "rattle_pack"]

@@ -1,4 +1,4 @@
-"""Test the installed wheel against the public Core archive from one trusted Bazel workspace."""
+"""Test installed wheels against Core and a separate trusted package fixture."""
 
 import json
 import os
@@ -29,7 +29,7 @@ def verify(folder, target=None, expected=None):
         args.extend(["--target", target])
     result = subprocess.run(args, cwd=folder, text=True, stdout=subprocess.PIPE)
     report = json.loads(result.stdout)
-    if (report["target"] != (target or "//:demo") or report["parser"] != "rattle-goals" or
+    if (report["target"] != (target or f"//:{folder.name}") or report["parser"] != "rattle-goals" or
             report["diagnostic_error"] or report["proof_errors"] or
             report["bazel_exit_code"] != result.returncode):
         raise RuntimeError(report)
@@ -41,6 +41,75 @@ def verify(folder, target=None, expected=None):
     if not valid:
         raise RuntimeError(report)
     print("Checked", report["target"], "with goals", goals, flush=True)
+
+
+def external(root):
+    """Exercise the public commands with an independently versioned module."""
+    manifest = Path(__file__).resolve().parents[1] / "init/examples/sample_data/rattle-package.json"
+    dist = root / "local release"
+    run(root, "rattle-pack", manifest, "--out", dist)
+    catalog = dist / "catalog.json"
+    module = None
+    for key, name, crate, other, caller in (
+        ("wire", "sender", "packet_reader", "text_reader", """
+#[total]
+pub fn frame_size(high: u8, middle: u8, low: u8) -> u32
+    ensures size { result ≡ high * 65536 + middle * 256 + low + 3 }
+{
+    read_u24_be(high, middle, low) + 3
+}
+"""),
+        ("text", "decimal", "text_reader", "packet_reader", """
+#[total]
+pub fn digit(byte: u8) -> (u8, bool)
+    requires { 48 ≤ byte × byte < 58 }
+    ensures accepted { result.1 ≡ true }
+    ensures value { result.0 + 48 ≡ byte }
+{
+    read_digit(byte)
+}
+"""),
+    ):
+        plan = json.loads(run(root, "rattle-add", "--catalog", catalog, "--print", key, "--json"))
+        label = f"@sample_data//codec/{key}:{crate}"
+        if plan["deps"] != [label] or plan["closure"] != [key] or len(plan["imports"]) != 1:
+            raise ValueError(f"Incorrect plan for {key}")
+        run(root, "rattle-init", name, "--catalog", catalog, "--with", key)
+        project = root / name
+        pin = (project / "MODULE.bazel").read_text()
+        build = (project / "BUILD.bazel").read_text()
+        if pin.count(plan["module_bazel"]) != 1 or build.count(label) != 1 or other in build:
+            raise ValueError(f"Project does not implement the preview for {key}")
+        # Build the first project as generated. Place the second consumer under
+        # the same root to reuse the cold Rattle proof build.
+        if module is None:
+            module = project
+            target = f"//:{name}"
+        else:
+            dest = module / name
+            dest.mkdir()
+            shutil.copyfile(project / "BUILD.bazel", dest / "BUILD.bazel")
+            shutil.copytree(project / "proofs", dest / "proofs")
+            (dest / "src").mkdir()
+            project, target = dest, f"//{name}:{name}"
+        source = project / "src/lib.rt"
+        source.write_text(plan["imports"][0] + "\n" + caller, encoding="utf-8")
+        output = run(module, "bazel", "--ignore_all_rc_files", "query", "--noimplicit_deps",
+                     "--override_module=rattle=" + str(Path(os.environ["RATTLE_HOME"]) / "rattle"),
+                     f"deps({target})")
+        exports = set(re.findall(r"//codec/[a-z_]+:([a-z_]+)$", output, re.M))
+        if exports != {crate} or ":stack_" in output:
+            raise ValueError(f"Unexpected dependencies for {target}: {exports}")
+        print("Checked external dependency", label, "without", other, flush=True)
+        verify(module, None if module == project else target)
+
+    # A real external call still needs to meet the client's own contract.
+    source = module / "src/lib.rt"
+    text = source.read_text()
+    if text.count("read_u24_be(high, middle, low) + 3") != 1:
+        raise ValueError("Review the negative frame length example")
+    source.write_text(text.replace("read_u24_be(high, middle, low) + 3", "read_u24_be(high, middle, low)"))
+    verify(module, expected=("frame_size", "returns-clause-size"))
 
 
 def main():
@@ -99,6 +168,7 @@ def main():
             path.write_text(src.replace("read_be(high, low)", "read_be(low, high)"))
             expected = ("port", "returns-clause-wire")
         verify(app, f"//{name}:{name}", expected)
+    external(root)
 
 
 if __name__ == "__main__":

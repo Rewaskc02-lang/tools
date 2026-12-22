@@ -1,0 +1,15 @@
+/// Decode one ASCII decimal digit. A valid zero returns (0, true).
+/// Every other byte outside '0' through '9' returns (0, false).
+#[total]
+pub fn read_digit(byte: u8) -> (u8, bool)
+    ensures digit { 48 ≤ byte → byte < 58 → result.0 + 48 ≡ byte }
+    ensures valid { 48 ≤ byte → byte < 58 → result.1 ≡ true }
+    ensures below { byte < 48 → (result.0 ≡ 0) × (result.1 ≡ false) }
+    ensures above { 58 ≤ byte → (result.0 ≡ 0) × (result.1 ≡ false) }
+{
+    if byte >= 48 && byte < 58 {
+        (byte - 48, true)
+    } else {
+        (0, false)
+    }
+}

@@ -8,7 +8,7 @@ import sys
 from typing import NamedTuple
 
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 
 def version_flag(parser: argparse.ArgumentParser) -> None:
@@ -162,9 +162,13 @@ def _module(name: str, core: bool) -> str:
 
 
 def _build(name: str, libs: tuple[str, ...]) -> str:
+    return _build_labels(name, tuple(label(lib) for lib in libs))
+
+
+def _build_labels(name: str, targets: tuple[str, ...]) -> str:
     deps = ""
-    if libs:
-        labels = "".join(f'        "{label(lib)}",\n' for lib in libs)
+    if targets:
+        labels = "".join(f'        "{target}",\n' for target in targets)
         deps = f"    deps = [\n{labels}    ],\n"
     return f'''load("@rattle//bazel:rules.bzl", "rattle_library")
 
@@ -298,6 +302,31 @@ def _files(name: str, command: str, vscode: bool, libs: tuple[str, ...] = ()) ->
     return files
 
 
+def _external_files(name, command, vscode, spec, path, libraries):
+    """Create a fresh project only. No expressions or source come from the catalog."""
+    plan = spec.select(path, libraries)
+    if name == spec.module or any(name == spec.libraries[k].crate for k in plan.closure):
+        raise ValueError(f"Project name {name!r} conflicts with a selected module or crate.")
+    files = _files(name, command, vscode)
+    files["MODULE.bazel"] += "\n" + plan.module_bazel
+    files["BUILD.bazel"] = _build_labels(name, plan.deps)
+    lines = [
+        f"## Using {spec.module} {spec.version}",
+        "",
+        "The generated identity example exercises the build. The selected libraries are",
+        "available for your own functions. Review the package and its build rules first.",
+        "",
+        *(f"- `{label}`" for label in plan.deps),
+    ]
+    if plan.imports:
+        lines.extend(["", "Example imports for `src/lib.rt`", "", "```rust", *plan.imports, "```"])
+    if spec.url.startswith("./"):
+        lines.extend(["", "The local ZIP pin references an absolute path on this machine.",
+                      "Keep the archive in place. Use an HTTPS pin for a shared project."])
+    files["README.md"] += "\n" + "\n".join(lines) + "\n"
+    return files
+
+
 def _write(root: Path, files: dict[str, str]) -> None:
     # Every directory and file must be new, even if another process races us.
     for parent in sorted({Path(path).parent for path in files} - {Path(".")}):
@@ -316,21 +345,44 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("name", nargs="?", type=_name, help="library and folder name, e.g. packet_2")
     parser.add_argument("--dry-run", action="store_true", help="preview files without writing")
     parser.add_argument("--vscode", action="store_true", help="include a $rattle build task")
-    parser.add_argument("--with", action="append", dest="libraries", choices=sorted(LIBRARIES),
-                        default=[], help="include a pinned Core target and example. Repeat for multiple targets")
-    parser.add_argument("--list", action="store_true", help="show available Core targets")
+    parser.add_argument("--with", action="append", dest="libraries", metavar="LIBRARY",
+                        default=[], help="select a target. Repeat for multiple targets")
+    parser.add_argument("--catalog", type=Path, action="append", metavar="FILE",
+                        help="select from an external catalog instead of Core")
+    parser.add_argument("--list", action="store_true", help="show available targets")
     args = parser.parse_args(argv)
+    spec = None
+    if args.catalog:
+        if len(args.catalog) != 1:
+            parser.error("provide only one --catalog FILE")
+        if not args.list and not args.libraries:
+            parser.error("use --with LIBRARY to select a target from the catalog")
+        # Keep the standalone, Core-only generator usable without the package.
+        from rattle_catalog import parse_catalog, read_json
+        try:
+            spec = parse_catalog(read_json(args.catalog[0]))
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
     if args.list:
         if args.name or args.vscode or args.libraries or args.dry_run:
             parser.error("use --list on its own")
-        print(catalog())
+        print(spec.listing() if spec else catalog())
         return 0
     if args.name is None:
         parser.error("provide a new library name")
     libraries = tuple(sorted(set(args.libraries)))
     root = Path(args.name)
     command = " ".join(["bazel", *_build_args(args.name, '"$RATTLE_HOME/rattle"')])
-    files = _files(args.name, command, args.vscode, libraries)
+    if spec:
+        try:
+            files = _external_files(args.name, command, args.vscode, spec, args.catalog[0], libraries)
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
+    else:
+        unknown = sorted(set(libraries) - set(LIBRARIES))
+        if unknown:
+            parser.error(f"unknown Core libraries {', '.join(unknown)}. Use --list.")
+        files = _files(args.name, command, args.vscode, libraries)
 
     try:
         if args.dry_run:
@@ -351,7 +403,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     if libraries:
-        print(f"Core {CORE_VERSION} - direct targets: {', '.join(libraries)}")
+        title = f"{spec.module} {spec.version}" if spec else f"Core {CORE_VERSION}"
+        print(f"{title} - direct targets: {', '.join(libraries)}")
     if args.dry_run:
         print(f"Would create //:{args.name}")
         for path in files:

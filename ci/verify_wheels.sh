@@ -7,6 +7,7 @@ source "$RUNNER_TEMP/check-env/bin/activate"
 python -m pip install --no-index --no-deps "$wheels"/rattle_init-*.whl
 (
   cd "$RUNNER_TEMP"
+  rattle-pack --version
   rattle-init init_only
   cd init_only
   rattle-add binary --dry-run

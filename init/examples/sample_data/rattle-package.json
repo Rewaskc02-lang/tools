@@ -1,0 +1,30 @@
+{
+  "schema": "rattle-package/1",
+  "module": "sample_data",
+  "version": "1.0.0",
+  "libraries": {
+    "wire": {
+      "label": "@sample_data//codec/wire:packet_reader",
+      "crate": "packet_reader",
+      "symbol": "read_u24_be",
+      "uses": []
+    },
+    "text": {
+      "label": "@sample_data//codec/text:text_reader",
+      "crate": "text_reader",
+      "symbol": "read_digit",
+      "uses": []
+    }
+  },
+  "files": [
+    "LICENSE",
+    "NOTICE",
+    "MODULE.bazel",
+    "codec/wire/BUILD.bazel",
+    "codec/wire/src/lib.rt",
+    "codec/wire/proofs/Lib.antt",
+    "codec/text/BUILD.bazel",
+    "codec/text/src/lib.rt",
+    "codec/text/proofs/Lib.antt"
+  ]
+}

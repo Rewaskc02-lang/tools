@@ -1,0 +1,3 @@
+module(name = "sample_data", version = "1.0.0")
+
+bazel_dep(name = "rattle")

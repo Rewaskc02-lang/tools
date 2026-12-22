@@ -1,4 +1,4 @@
-"""Select Core targets in a generated Rattle project's Bazel files."""
+"""Add Core targets to a generated project or inspect an external catalog offline."""
 import argparse
 import difflib
 import json
@@ -9,6 +9,7 @@ import stat
 import sys
 import tempfile
 
+from rattle_catalog import parse_catalog, read_json
 from rattle_init import (CORE_VERSION, CORE_SHA256, CORE_URL, LIBRARIES, _build, _module, _name, catalog,
                          core_override, label, version_flag)
 
@@ -98,21 +99,80 @@ def _show(libs: tuple[str, ...]) -> None:
         print(LIBRARIES[lib].imports)
 
 
+def _show_external(path: Path, names: tuple[str, ...], as_json: bool) -> None:
+    """Handle external data before any access to the current project."""
+    spec = parse_catalog(read_json(path))
+    report = {
+        "schema": "rattle-add/1",
+        "module": spec.module,
+        "version": spec.version,
+        "sha256": spec.sha256,
+        "url": spec.url,
+        "strip_prefix": spec.strip_prefix,
+    }
+    if not names:
+        if as_json:
+            report["targets"] = [
+                {"library": key, "label": lib.label, "crate": lib.crate,
+                 "imports": lib.example, "uses": list(lib.uses)}
+                for key, lib in spec.libraries.items()
+            ]
+            print(json.dumps(report))
+        else:
+            print(spec.listing())
+        return
+
+    plan = spec.select(path, names)
+    if as_json:
+        report.update(module_bazel=plan.module_bazel, deps=plan.deps, imports=plan.imports,
+                      direct=list(names), closure=plan.closure)
+        print(json.dumps(report))
+    else:
+        print("# MODULE.bazel in the application root")
+        print(plan.module_bazel)
+        print("# Add these labels to your library's deps")
+        for target in plan.deps:
+            print(f'    "{target}",')
+        if plan.imports:
+            print("\n// Example imports for src/lib.rt")
+            print("\n".join(plan.imports))
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="rattle-add", description=__doc__, allow_abbrev=False)
     version_flag(parser)
     parser.add_argument("libraries", nargs="*", metavar="LIBRARY")
-    parser.add_argument("--project", type=Path, default=Path("."))
+    parser.add_argument("--project", type=Path, help="root of a generated project for Core operations")
+    parser.add_argument("--catalog", type=Path, action="append", metavar="FILE",
+                        help="read a local catalog with --list or --print only")
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--list", action="store_true", help="list the bundled catalog")
+    mode.add_argument("--list", action="store_true", help="list the selected catalog, defaulting to bundled Core")
     mode.add_argument("--print", action="store_true", dest="show", help="print snippets for a custom project")
     mode.add_argument("--dry-run", action="store_true", help="show the exact proposed diff")
     mode.add_argument("--check", action="store_true", help="check the pin and list direct dependencies")
-    parser.add_argument("--json", action="store_true", help="structured output for --list or --check")
+    parser.add_argument("--json", action="store_true", help="structured output for --list, --check or --catalog with --print")
     args = parser.parse_args(argv)
-    if args.json and not (args.list or args.check):
-        parser.error("--json requires --list or --check")
     wanted = tuple(sorted(set(args.libraries)))
+    if args.catalog:
+        try:
+            if len(args.catalog) != 1 or args.project is not None or not (args.list or args.show):
+                raise ValueError("Use one --catalog PATH with --list or --print. Project edits are disabled.")
+            if args.list and wanted:
+                raise ValueError("Omit library names with --list.")
+            if args.show and not wanted:
+                raise ValueError("Provide at least one library name with --print.")
+            _show_external(args.catalog[0], wanted, args.json)
+            return 0
+        except (OSError, ValueError) as error:
+            if args.json:
+                print(json.dumps({"error": str(error)}))
+            else:
+                print(f"rattle-add: {error}", file=sys.stderr)
+            return 2
+    if args.json and not (args.list or args.check):
+        parser.error("--json requires --list, --check or --catalog with --print")
+    if args.project is None:
+        args.project = Path(".")
     unknown = sorted(set(wanted) - set(LIBRARIES))
     if unknown:
         parser.error(f"unknown libraries {', '.join(unknown)}. Use --list for available targets.")

@@ -1,0 +1,8 @@
+/// Read a three-byte unsigned length, most significant byte first.
+#[total]
+pub fn read_u24_be(high: u8, middle: u8, low: u8) -> u32
+    ensures value { result ≡ high * 65536 + middle * 256 + low }
+    ensures bound { result < 16777216 }
+{
+    (high as u32) * 65536 + (middle as u32) * 256 + (low as u32)
+}

@@ -19,7 +19,8 @@ for tool in ("contracts", "goals", "init"):
     commands = {e.name: e for e in pkg.entry_points if e.group == "console_scripts"}
     expected = {"rattle-" + tool}
     if tool == "init":
-        expected.update(("rattle-add", "rattle-check"))
+        expected.update(("rattle-add", "rattle-check", "rattle-pack"))
+        assert pkg.locate_file("rattle_catalog.py").read_bytes() == (folder / "rattle_catalog.py").read_bytes()
     assert commands.keys() == expected
     for name, command in commands.items():
         assert callable(command.load()) and command.value == meta["scripts"][name]
