@@ -10,6 +10,8 @@ from pathlib import Path
 
 from rattle_contracts import (
     ContractError,
+    Declaration,
+    Function,
     _render_diff,
     compare,
     compare_declarations,
@@ -49,6 +51,41 @@ def _fenced(lines: Sequence[str], language: str = "") -> str:
     return f"{fence}{language}\n{text}\n{fence}"
 
 
+def _declaration_diff(before: Declaration | None, after: Declaration | None) -> Iterator[str]:
+    """Show bounded excerpts at the first differing line of a declaration."""
+    left, right = (d.text.splitlines() if d else [] for d in (before, after))
+    offset = 0
+    for a, b in zip(left, right):
+        if a != b:
+            break
+        offset += 1
+    # Include one context line for a pure insertion or removal at the end.
+    start = max(0, offset - 1)
+    if start:
+        yield f"        ... {start} unchanged lines"
+    for sign, item, lines in (("-", before, left), ("+", after, right)):
+        if item is None:
+            continue
+        for number, line in enumerate(lines[start:start + 10], item.span.start.line + start):
+            shown = line if len(line) <= 240 else line[:237] + "..."
+            yield f"{sign} {number:>4}  {shown}"
+        remaining = len(lines) - start - 10
+        if remaining > 0:
+            yield f"{sign}       ... {remaining} more lines"
+
+
+# Ignore ordinary private helpers. Public signatures and totality
+# promises still matter when no requires/ensures clause was written.
+def _needs_review(fn: Function, declarations: Sequence[Declaration]) -> bool:
+    if fn.clauses or fn.signature.public or "total" in fn.signature.attributes:
+        return True
+    return any(
+        item.kind == "mark" and item.name.endswith("#![total]")
+        and fn.name.startswith(item.name.removesuffix("#![total]"))
+        for item in declarations
+    )
+
+
 def report(repo: Path, base: str, head: str) -> tuple[str, int, int]:
     """Return the summary, how many files changed a contract, and how many were unreadable."""
     start = _git(repo, "merge-base", base, head).decode().strip()
@@ -64,26 +101,33 @@ def report(repo: Path, base: str, head: str) -> tuple[str, int, int]:
                 for commit, path in ((start, old), (head, new))
             ]
         except (ContractError, UnicodeDecodeError) as error:
-            unreadable.append(f"{name}: {error}")
+            detail = str(error)
+            unreadable.append(detail if detail.startswith(f"{name}:") else f"{name}: {detail}")
             continue
         (before, before_others), (after, after_others) = sides
-        changes = compare(before, after)
-        # A new or deleted function with no clauses changes no contract.
         changes = tuple(
-            c for c in changes if c.kind == "modified" or (c.before or c.after).clauses
+            c for c in compare(before, after)
+            if c.kind == "modified" or _needs_review(
+                c.before or c.after, before_others if c.before else after_others
+            )
         )
         others = compare_declarations(before_others, after_others)
-        lines = list(_render_diff(old or "/dev/null", new or "/dev/null", changes))
-        if not changes:
-            lines = []
+        if not (changes or others):
+            continue
+        left, right = old or "/dev/null", new or "/dev/null"
+        lines = list(_render_diff(left, right, changes)) if changes else [f"--- {left}", f"+++ {right}"]
         if others:
-            lines.append("Other declarations changed:")
-            lines += [f"  {item.kind} {item.name} {change}" for change, item in others]
-        if lines:
-            sections.append(_fenced(lines, "diff"))
+            previous = {(d.kind, d.name): d for d in before_others}
+            for change, item in others:
+                lines.append(f"@@ {item.kind} {item.name} {change} @@")
+                old_item = previous.get((item.kind, item.name))
+                lines.extend(_declaration_diff(old_item, None if change == "removed" else item))
+        sections.append(_fenced(lines, "diff"))
     text = ["## Rattle contract changes", ""]
     if sections:
         text.append(f"{len(sections)} of {count} changed `.rt` files need a contract review.")
+    elif unreadable:
+        text.append(f"Review incomplete. Could not read {len(unreadable)} of {count} changed `.rt` files.")
     else:
         text.append(f"No contract changes in {count} changed `.rt` files.")
     for section in sections:
