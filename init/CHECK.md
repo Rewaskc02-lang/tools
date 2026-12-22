@@ -61,7 +61,9 @@ In a generated project, `rattle.lock` records the RattleStack dependency
 configuration. When this file is present, even an ordinary `rattle-check`
 validates the configuration and any vendored files it records before
 running Bazel. A stale lock or a dangling link stops the build. Projects
-without `rattle.lock` keep the usual build behavior.
+without `rattle.lock` keep the usual build behavior. An explicit
+`--target` changes the target to build. The exact root `MODULE.bazel`
+and `BUILD.bazel` checks still apply when a project has a generated lock.
 
 For a new project with a valid `rattle.lock`, run `rattle-check` once so
 Bazel can create its own `MODULE.bazel.lock`. Review both lock files before

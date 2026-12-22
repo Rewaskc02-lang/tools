@@ -7,7 +7,7 @@ import sys
 
 from rattle_catalog import _regular, parse_catalog, read_json
 from rattle_init import _build_labels, _module, _name, version_flag
-from rattle_vendor import verify_vendor
+from rattle_vendor import require_layout, verify_vendor
 
 
 def _verify_text(path: Path, expected: str):
@@ -48,6 +48,7 @@ def check_project(root: Path, catalog: Path | None = None) -> dict:
         if package.local:
             if not package.files or "MODULE.bazel" not in package.files:
                 raise ValueError("Local packages must lock the complete vendored source inventory.")
+            require_layout(package.files, (entry.label for entry in package.libraries.values()))
             verify_vendor(root, package.module, package.version, package.files)
             verified = len(package.files)
             module += "\n" + package.vendor_override()

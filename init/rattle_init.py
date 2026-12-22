@@ -327,7 +327,7 @@ def _files(name: str, command: str, vscode: bool, libs: tuple[str, ...] = ()) ->
         "rattle.lock": _lock_text(name, libs),
         "src/lib.rt": _starter(libs),
         "proofs/Lib.antt": _PROOFS,
-        ".gitignore": "bazel-*\n",
+        ".gitignore": "/bazel-*\n",
         "README.md": _readme(name, command, vscode, libs),
     }
     if vscode:

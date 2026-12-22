@@ -2,16 +2,15 @@
 
 import argparse
 from hashlib import sha256
-from io import BytesIO, StringIO
+from io import BytesIO
 import json
 from pathlib import Path
 import stat
-import tokenize
 from zipfile import ZIP_STORED, ZipFile, ZipInfo
 
 from rattle_catalog import parse_catalog, read_json
 from rattle_init import version_flag
-from rattle_vendor import SOURCE_LIMIT, read_member as _read_member, source_layout
+from rattle_vendor import SOURCE_LIMIT, check_module, read_member as _read_member, require_layout, source_layout
 
 
 CATALOG_LIMIT = 1024 * 1024
@@ -42,54 +41,8 @@ def _plan(manifest: dict, url: str | None) -> dict:
         "files": dict.fromkeys(sorted(names), pending),
     }
     parse_catalog(catalog)
-    required = {"MODULE.bazel", "LICENSE"}
-    for library in catalog["libraries"].values():
-        package = library["label"].split("//", 1)[1].split(":", 1)[0]
-        for member in ("BUILD.bazel", "src/lib.rt", "proofs/Lib.antt"):
-            required.add(f"{package}/{member}" if package else member)
-    missing = required.difference(names)
-    if missing:
-        raise ValueError("Missing required files: " + ", ".join(sorted(missing)))
+    require_layout(names, (lib["label"] for lib in catalog["libraries"].values()))
     return catalog
-
-
-def _check_module(contents: bytes, catalog: dict) -> None:
-    """Read literal identity fields in a conventional module() declaration only."""
-    # Starlark's ordinary keyword-argument declarations use Python token syntax.
-    # Never import, evaluate or run MODULE.bazel, even on the author side.
-    tokens = tokenize.generate_tokens(StringIO(contents.decode("utf-8")).readline)
-    stream = (t.string for t in tokens if t.type not in (
-        tokenize.COMMENT, tokenize.NL, tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT
-    ))
-    try:
-        first = next(stream)
-        if first != "module" or next(stream) != "(":
-            raise ValueError("Start MODULE.bazel with module(name = ..., version = ...).")
-        fields = {}
-        depth, arg = 1, []
-        for token in stream:
-            if token in ("(", "[", "{"):
-                depth += 1
-            elif token in (")", "]", "}"):
-                depth -= 1
-            if depth == 0 or (depth == 1 and token == ","):
-                if arg and arg[0] in ("name", "version"):
-                    if len(arg) != 3 or arg[1] != "=" or arg[0] in fields:
-                        raise ValueError("Use literal module name and version fields in MODULE.bazel.")
-                    fields[arg[0]] = arg[2]
-                if depth == 0:
-                    break
-                arg = []
-            else:
-                arg.append(token)
-        if depth != 0:
-            raise ValueError("Unterminated module declaration in MODULE.bazel.")
-    except (tokenize.TokenError, StopIteration, IndentationError) as exc:
-        raise ValueError("Cannot read the module declaration in MODULE.bazel.") from exc
-    for key in ("name", "version"):
-        expected = catalog["module" if key == "name" else key]
-        if fields.get(key) not in {f'"{expected}"', f"'{expected}'"}:
-            raise ValueError(f"Expected literal {key} = {expected!r} in MODULE.bazel.")
 
 
 def _build(manifest: Path, url: str | None) -> tuple[str, bytes, bytes]:
@@ -102,7 +55,7 @@ def _build(manifest: Path, url: str | None) -> tuple[str, bytes, bytes]:
         for name in catalog["files"]:
             data = _read_member(root, name)
             if name == "MODULE.bazel":
-                _check_module(data, catalog)
+                check_module(data, catalog["module"], catalog["version"])
             total += len(data)
             if total > SOURCE_LIMIT:
                 raise ValueError("The listed source files exceed 32 MiB in total.")
@@ -130,14 +83,25 @@ def main(argv: list[str] | None = None) -> int:
     )
     version_flag(cli)
     cli.add_argument("manifest", type=Path, help="local rattle-package/1 JSON manifest")
-    cli.add_argument("--out", type=Path, required=True, help="new output directory")
+    cli.add_argument("--out", type=Path, help="new output directory, required when writing")
     cli.add_argument("--url", help="future HTTPS archive URL, default ./MODULE-VERSION.zip")
-    cli.add_argument("--dry-run", action="store_true", help="validate and hash without writing files")
+    preview = cli.add_mutually_exclusive_group()
+    preview.add_argument("--dry-run", action="store_true", help="validate and hash without writing files")
+    preview.add_argument("--list", action="store_true", help="show the exact archive members without writing")
+    cli.add_argument("--json", action="store_true", help="print the catalog or, with --list, the member names")
     args = cli.parse_args(argv)
+    if not (args.out or args.dry_run or args.list):
+        cli.error("provide --out NEW_DIR, or use --list or --dry-run")
+    if args.out and args.list:
+        cli.error("omit --out with --list")
     try:
-        if args.out.exists() or args.out.is_symlink():
+        if args.out and (args.out.exists() or args.out.is_symlink()):
             raise ValueError(f"{args.out} already exists. Choose a new directory.")
         filename, payload, metadata = _build(args.manifest, args.url)
+        if args.list:
+            members = list(json.loads(metadata)["files"])
+            print(json.dumps(members) if args.json else "\n".join(members))
+            return 0
         if not args.dry_run:
             args.out.mkdir(parents=True, exist_ok=False)
             for name, contents in ((filename, payload), ("catalog.json", metadata)):
@@ -145,8 +109,12 @@ def main(argv: list[str] | None = None) -> int:
                     stream.write(contents)
     except (OSError, ValueError) as exc:
         cli.error(str(exc))
+    if args.json:
+        print(metadata.decode("utf-8"), end="")
+        return 0
     action = "Would create" if args.dry_run else "Created"
-    message = f"{action} {args.out / filename} and {args.out / 'catalog.json'}"
+    dest = args.out or Path(".")
+    message = f"{action} {dest / filename} and {dest / 'catalog.json'}"
     try:
         print(message)
     except UnicodeEncodeError:

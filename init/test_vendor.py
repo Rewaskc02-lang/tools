@@ -25,7 +25,7 @@ LOCK = {name: sha256(data).hexdigest() for name, data in SOURCES.items()}
 class VendorTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.workspace = Path(tempfile.mkdtemp(prefix="rattle-vendor-tests-"))
+        cls.workspace = Path(cls.enterClassContext(tempfile.TemporaryDirectory(prefix="rattle-vendor-tests-")))
 
     def project(self, contents):
         root = Path(tempfile.mkdtemp(dir=self.workspace))

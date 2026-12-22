@@ -59,6 +59,33 @@ jobs:
           path: ${{ runner.temp }}/wheels/*.whl
           if-no-files-found: error
 
+  portable:
+    needs: python
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, python: '3.11'}
+          - {os: macos-15, python: '3.13'}
+          - {os: windows-2025, python: '3.14'}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: rattle-python-tools
+          path: ${{ runner.temp }}/verified-wheels
+      - name: Verify installed tools outside the checkout
+        run: python ci/portable.py "${{ runner.temp }}/verified-wheels"
+
   editor:
     runs-on: ubuntu-24.04
     timeout-minutes: 8

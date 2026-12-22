@@ -107,6 +107,24 @@ class PackTests(unittest.TestCase):
                 self.assertEqual(entry.external_attr >> 16, stat.S_IFREG | 0o644)
                 self.assertEqual(archive.read(entry), body)
 
+    def test_list_and_dry_run_need_no_output_or_writes(self):
+        manifest = self.root / "package.json"
+        manifest.write_text(json.dumps(self.doc))
+        (self.root / "secret.rt").write_text("private")
+        original = set(self.root.rglob("*"))
+        preview = {}
+        for args in (("--list",), ("--list","--json"), ("--dry-run","--json")):
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                self.assertEqual(pack.main([str(manifest), *args]), 0)
+            preview[args] = output.getvalue()
+        self.assertEqual(set(self.root.rglob("*")), original)
+        self.assertEqual(preview[("--list",)].splitlines(), sorted(self.members))
+        self.assertEqual(json.loads(preview[("--list","--json")]), sorted(self.members))
+        actual = self.invoke("--json")
+        self.assertEqual(preview[("--dry-run","--json")], actual)
+        self.assertEqual(actual, (self.out/"catalog.json").read_text())
+
     def test_https_url_is_metadata_only(self):
         url = "https://packages.example.org/releases/" + FILENAME
         with patch("socket.socket", side_effect=AssertionError), patch("subprocess.Popen", side_effect=AssertionError):

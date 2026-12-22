@@ -12,7 +12,9 @@ from urllib.parse import urlsplit
 from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
 import zlib
 
+import rattle_init
 from rattle_init import _RESERVED
+from rattle_vendor import check_module, require_layout, source_layout, source_name
 
 
 _SCHEMA = "rattle-catalog/1"
@@ -121,8 +123,8 @@ def _source(url, version):
 
 def _check_zip(stream, prefix: str, files: dict[str, str] | None) -> dict[str, bytes]:
     """Read a bounded ZIP into memory. Never call extract or follow a member path."""
-    from rattle_vendor import source_layout, source_name
     members = {}
+    directories = set()
     seen = set()
     module_found = False
     total = 0
@@ -132,13 +134,18 @@ def _check_zip(stream, prefix: str, files: dict[str, str] | None) -> dict[str, b
                 name = entry.orig_filename
                 if entry.is_dir():
                     name = name[:-1]
+                kind = stat.S_IFMT(entry.external_attr >> 16)
+                if entry.is_dir() and (kind not in (0, stat.S_IFDIR) or entry.file_size):
+                    raise ValueError("Invalid ZIP directory entry.")
                 if name == prefix and entry.is_dir():
                     continue
                 if not name.startswith(prefix + "/"):
                     raise ValueError("A ZIP member is outside the declared strip prefix.")
                 name = safe_member(name[len(prefix) + 1:])
-                kind = stat.S_IFMT(entry.external_attr >> 16)
-                if entry.is_dir() and kind in (0, stat.S_IFDIR):
+                if entry.is_dir():
+                    if name in directories:
+                        raise ValueError(f"Duplicate directory {name!r}.")
+                    directories.add(name)
                     continue
                 if kind not in (0, stat.S_IFREG) or entry.flag_bits & 1:
                     raise ValueError(f"Expected an ordinary, unencrypted file at {name!r}.")
@@ -159,7 +166,8 @@ def _check_zip(stream, prefix: str, files: dict[str, str] | None) -> dict[str, b
         raise ValueError("Could not read the local source ZIP.") from exc
     if not module_found or (files is not None and len(files) != len(seen)):
         raise ValueError("Missing MODULE.bazel or catalog members from the local ZIP.")
-    source_layout(members)
+    if directories - source_layout(members):
+        raise ValueError("Unexpected or conflicting source directory.")
     return members
 
 
@@ -234,7 +242,8 @@ class Catalog:
         return doc
 
     def vendor_override(self) -> str:
-        return f'''bazel_dep(name = "{self.module}", version = "{self.version}")
+        return f'''# Vendored source archive SHA-256 {self.sha256}
+bazel_dep(name = "{self.module}", version = "{self.version}")
 local_path_override(
     module_name = "{self.module}",
     path = "{self.vendor_path}",
@@ -250,7 +259,10 @@ local_path_override(
             if file_digest(stream, "sha256").hexdigest() != self.sha256:
                 raise ValueError("The adjacent ZIP does not match the catalog SHA-256.")
             stream.seek(0)
-            return _check_zip(stream, self.strip_prefix, self.files)
+            sources = _check_zip(stream, self.strip_prefix, self.files)
+        require_layout(sources, (lib.label for lib in self.libraries.values()))
+        check_module(sources["MODULE.bazel"], self.module, self.version)
+        return sources
 
     def listing(self) -> str:
         lines = [f"{self.module} {self.version}"]
@@ -341,7 +353,7 @@ def parse_catalog(data: dict) -> Catalog:
     core = data["schema"] == "rattlestack-core/1" and module == "rattlestack_core"
     if data["schema"] != _SCHEMA and not core:
         raise ValueError(f"Unsupported catalog schema. Expected {_SCHEMA}.")
-    if not core and module in _RESERVED:
+    if _DEVICE.fullmatch(module) or (not core and module in _RESERVED):
         raise ValueError(f"Reserved module name {module!r}.")
     version = data["version"]
     if not isinstance(version, str) or not _VERSION.fullmatch(version):
@@ -350,6 +362,11 @@ def parse_catalog(data: dict) -> Catalog:
     _sha(data["sha256"], "sha256")
     prefix = safe_member(data["strip_prefix"])
     libraries = _exports(data["libraries"], module)
+    if core and version == rattle_init.CORE_VERSION:
+        known = rattle_init._core_package(tuple(rattle_init.LIBRARIES))
+        if (any(data[k] != known[k] for k in ("url", "sha256", "strip_prefix"))
+                or any(item != known["libraries"].get(k) for k, item in data["libraries"].items())):
+            raise ValueError("The supplied Core pin or dependency graph differs from the bundled release.")
     files = data.get("files", {})
     if not isinstance(files, dict) or len(files) > 1024:
         raise ValueError("files must map at most 1024 paths to SHA-256 digests.")

@@ -1,13 +1,16 @@
 # Rattle Init
 
-Create a [Rattle](https://github.com/anthropics/rattle) library, choose
-[Core libraries](https://github.com/rattle-stack/core/tree/v0.1.0) and check
-a Bazel target. One Python package installs three commands.
+Create a [Rattle](https://github.com/anthropics/rattle) library, package it
+for other developers and check a locked build. Each project can select
+[Core libraries](https://github.com/rattle-stack/core/tree/v0.1.0) or
+exports from one independent catalog. One Python package installs five commands.
 
 | Command | What it does |
 | --- | --- |
 | `rattle-init` | Creates a new project with a working example, contracts and the automatic AnTT tactic |
 | `rattle-add` | Adds selected Core targets to a generated project or prints snippets for a custom one |
+| `rattle-pack` | Packages listed source files into a reproducible ZIP and a catalog for other developers |
+| `rattle-lock` | Checks project pins and vendored files and shows the selected dependency tree |
 | `rattle-check` | Runs a real Bazel build and reports the result, with optional JSON diagnostics |
 
 ## Create a library
@@ -16,7 +19,7 @@ Use Python 3.11+ in a virtual environment. The commands below run without
 a compiler and need no network access after installation.
 
 ```sh
-python3 -m pip install "rattle-init==0.2.0"
+python3 -m pip install "rattle-init==0.3.0"
 rattle-init --list
 rattle-init packets --with binary --vscode
 cd packets
@@ -32,6 +35,62 @@ valid when the success flag is true.
 For a project without Core dependencies, run `rattle-init demo`. It creates
 a total `identity` function with one named postcondition. Use `--dry-run`
 to preview the file list before creating a folder.
+
+## Try an external package
+
+The [sample module](https://github.com/rattle-stack/tools/tree/main/init/examples/sample_data)
+exports a three-byte packet reader and an ASCII digit reader. This example
+selects only the packet reader. In a fresh directory, download the
+[catalog](https://github.com/rattle-stack/tools/releases/download/rattle-init-v0.3.0/catalog.json)
+and check its SHA-256.
+
+```sh
+curl -fL https://github.com/rattle-stack/tools/releases/download/rattle-init-v0.3.0/catalog.json -o sample.json
+echo "8b6090a8629961cabe054a9cb784d7d298bf4f2bec90fe96d2e0fab800125c7b  sample.json" | shasum -a 256 -c -
+rattle-add --catalog sample.json --list
+rattle-add --catalog sample.json --print wire
+rattle-init sender --catalog sample.json --with wire
+rattle-lock --project sender --catalog sample.json
+```
+
+The generated project depends on `@sample_data//codec/wire:packet_reader`.
+It keeps a simple identity function until you supply the application code.
+To try the example from CI, use this as `sender/src/lib.rt`.
+
+```rust
+use packet_reader::read_u24_be;
+
+#[total]
+pub fn frame_size(high: u8, middle: u8, low: u8) -> u32
+    ensures size { result ≡ high * 65536 + middle * 256 + low + 3 }
+{
+    read_u24_be(high, middle, low) + 3
+}
+```
+
+For a three-byte length of `00 01 02`, the payload is 258 bytes and
+the full frame is 261. On a trusted Linux toolchain, run `rattle-check`
+in `sender/` to verify the postcondition.
+
+Catalog inspection runs offline. The first build of an HTTPS package
+downloads the pinned archive. A project generated from an adjacent
+local ZIP instead carries a verified copy of the package in `vendor/`.
+The [package guide](https://github.com/rattle-stack/tools/blob/main/init/PACKAGES.md)
+covers creating your own catalog, local distribution and custom build files.
+
+## Lock dependencies
+
+`rattle-lock` prints direct and transitive targets. `rattle-lock --check`
+checks the generated Bazel declarations and the contents of any vendored
+package without launching Bazel. `rattle-lock --catalog FILE` also compares
+your selection with an author's local catalog. The lock stays valid
+when a newer package version appears elsewhere.
+
+Commit `rattle.lock`, the generated Bazel files and any `vendor/` sources
+and `.gitattributes`. After the first real build, commit Bazel's own
+`MODULE.bazel.lock`. To require both locks in CI, run
+`rattle-check --locked --json`. Bazel can still download pinned content.
+See the [locked build reference](https://github.com/rattle-stack/tools/blob/main/init/CHECK.md#check-locked-dependencies).
 
 ## Select libraries
 
@@ -54,7 +113,7 @@ rattle-add spans
 rattle-add --check --json
 ```
 
-`rattle-add` writes only the root `MODULE.bazel` and `BUILD.bazel` when
+`rattle-add` updates the root `MODULE.bazel`, `BUILD.bazel` and `rattle.lock` when
 changes are needed. It prints imports for you to add to your source.
 Repeated selections are harmless. The original source, proofs and README
 are left alone. From outside the project, use `rattle-add --project packets spans`.
@@ -66,7 +125,7 @@ on first use and builds the targets you selected plus their dependencies.
 Commit the generated module files and Bazel lock file with your project.
 `--check` inspects the local configuration only. `--list --json` reports the
 bundled catalog, including versions, labels, dependencies and the checksum.
-Use `--version` with any of the three commands to check the installed CLI
+Use `--version` with any of the five commands to check the installed CLI
 version. A project that fails `rattle-add --check --json` yields an
 `error` field and exit status 2.
 
@@ -135,6 +194,8 @@ with Core targets are rejected.
 | --- | --- |
 | `MODULE.bazel` | Declare Rattle and any Core archive pin |
 | `BUILD.bazel` | Expose a public library and its direct dependencies |
+| `rattle.lock` | Record the precise package pin and reachable targets |
+| `vendor/` and `.gitattributes` | Preserve the checked sources of a local ZIP only |
 | `src/lib.rt` | Define the examples and their contracts |
 | `proofs/Lib.antt` | Select the automatic AnTT tactic |
 | `README.md` | Explain how to check the example |

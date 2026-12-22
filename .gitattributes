@@ -1,0 +1,2 @@
+# Reproduce the example archive on machines with automatic CRLF conversion.
+init/examples/sample_data/** text eol=lf

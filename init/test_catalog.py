@@ -117,6 +117,14 @@ class CatalogChecks(unittest.TestCase):
         plan = parse_catalog(doc).select(Path("unused"), ["text"])
         self.assertEqual(plan.qualified, ("text_reader::identity",))
 
+    def test_reserved_module_names_never_generate_unusable_locks(self):
+        for module in ("con", "aux", "com1", "prn", "nul", "lpt9"):
+            doc = dict(example(), module=module)
+            for row in doc["libraries"].values():
+                row["label"] = row["label"].replace("sample_data", module)
+            with self.assertRaisesRegex(ValueError, "Reserved module"):
+                parse_catalog(doc)
+
     def test_dotted_or_hyphenated_module_and_root_label(self):
         doc = example()
         doc.update(module="demo.tools-lib", libraries={
@@ -236,6 +244,24 @@ class ClientChecks(unittest.TestCase):
         Path(ARCHIVE).symlink_to(self.path)
         with self.assertRaises(ValueError):
             parse_catalog(dict(example(), url="./"+ARCHIVE)).override(self.path)
+
+    def test_local_catalog_must_match_the_real_module_and_export_paths(self):
+        self.invoke(rattle_pack.main, str(SAMPLE), "--out", "out")
+        path = Path("out/catalog.json")
+        original = json.loads(path.read_text())
+        bad = json.loads(path.read_text())
+        bad["libraries"]["wire"]["label"] = "@sample_data//codec/typo:packet_reader"
+        with self.assertRaisesRegex(ValueError, "Missing required"):
+            parse_catalog(bad).override(path)
+        bad = dict(original, version="1.0.1", url="./sample_data-1.0.1.zip")
+        shutil.copyfile(Path("out") / ARCHIVE, Path("out/sample_data-1.0.1.zip"))
+        with self.assertRaisesRegex(ValueError, "literal version"):
+            parse_catalog(bad).override(path)
+        with ZipFile(Path("out") / ARCHIVE, "a") as z:
+            z.writestr(original["strip_prefix"] + "/LICENSE/", b"")
+        original["sha256"] = sha256((Path("out") / ARCHIVE).read_bytes()).hexdigest()
+        with self.assertRaisesRegex(ValueError, "directory"):
+            parse_catalog(original).override(path)
 
     def test_author_identity_and_ascii_console(self):
         shutil.copytree(SAMPLE.parent, "example")

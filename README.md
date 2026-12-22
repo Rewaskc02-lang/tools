@@ -10,6 +10,8 @@ Create a [Rattle](https://github.com/anthropics/rattle) library, add a dependenc
 | --- | --- | --- |
 | Start a library with a proof and build target | [Rattle Init](init/) | `rattle-init packets --vscode` |
 | Add a [Core library](https://github.com/rattle-stack/core/releases/tag/v0.1.0) to a generated project | [Rattle Add](init/README.md#select-libraries) | `rattle-add binary --dry-run` |
+| Share a Rattle library with other developers | [Rattle Pack](init/PACKAGES.md) | `rattle-pack rattle-package.json --list` |
+| Verify the package selection and inspect the graph | [Rattle Lock](init/README.md#lock-dependencies) | `rattle-lock --check --json` |
 | Check one target and capture its proof diagnostics | [Rattle Check](init/CHECK.md) | `rattle-check --json` |
 | Compare what two library versions promise | [Rattle Contracts](contracts/) | `rattle-contracts diff before.rt after.rt` |
 | See contract changes on each pull request | [GitHub Action](contracts/README.md#show-contract-changes-on-pull-requests) | `uses: rattle-stack/tools@9d682221f4d4681beb0ab2283903dc4e6a3b944d` |
@@ -21,7 +23,7 @@ The [contract review Action](action.yml) identifies the file and line for change
 ## Install
 
 ```sh
-python3 -m pip install rattle-contracts rattle-goals "rattle-init==0.2.0"
+python3 -m pip install rattle-contracts rattle-goals "rattle-init==0.3.0"
 ```
 
 On PyPI: [rattle-contracts](https://pypi.org/project/rattle-contracts/), [rattle-goals](https://pypi.org/project/rattle-goals/), [rattle-init](https://pypi.org/project/rattle-init/). Python 3.11+, standard library only.
@@ -38,11 +40,27 @@ rattle-add --check
 rattle-check --dry-run
 ```
 
-These commands work offline after installation. `rattle-init` includes `rattle-add` and `rattle-check`. The starter reads a big-endian length from a byte slice. Adding spans updates the build dependencies and prints an import while keeping your source intact.
+These commands work offline after installation. `rattle-init` includes `rattle-add`, `rattle-pack`, `rattle-lock` and `rattle-check`. The starter reads a big-endian length from a byte slice. Adding spans updates the build dependencies and prints an import while keeping your source intact.
 
 Use `rattle-init --list` to see all five libraries. The root Bazel module pins a [Core source archive](https://github.com/rattle-stack/core/releases/tag/v0.1.0) and its checksum. Bazel builds only the selected targets and their dependencies. For a customized build, `rattle-add --print binary` shows the setup without editing files.
 
 On [Linux with the compiler](init/README.md#check-the-example-on-linux), run `rattle-check` in the trusted project to build it. `rattle-check --json` sends structured results to stdout and Bazel logs to stderr. The [command reference](init/CHECK.md) explains the exit status and optional proof summaries.
+
+## Share a package
+
+Try the two independent libraries in [Sample Data](init/examples/sample_data/). Run these commands from this repository after installing the Python tools.
+
+```sh
+rattle-pack init/examples/sample_data/rattle-package.json --list
+rattle-pack init/examples/sample_data/rattle-package.json --out sample-release
+rattle-add --catalog sample-release/catalog.json --list
+rattle-init sender --catalog sample-release/catalog.json --with wire
+rattle-lock --project sender --catalog sample-release/catalog.json
+```
+
+The project carries the verified local package. Only the requested packet reader enters the build. The [package guide](init/PACKAGES.md) explains how to publish a versioned HTTPS catalog. To start without cloning this repo, try the [downloadable sample](init/README.md#try-an-external-package).
+
+Commit the project’s `rattle.lock` and the `MODULE.bazel.lock` created by the first Bazel build. `rattle-check --locked` requires both and asks Bazel to reject changes to its resolution. [Learn how the checks work](init/CHECK.md#check-locked-dependencies).
 
 ## Try a real review in one minute
 
@@ -108,7 +126,7 @@ To install from a build, open a successful [main workflow run](https://github.co
 
 Project generation, contract inspection, highlighting and log parsing need no compiler. Running the generated library needs the Rattle toolchain. See [the setup instructions](init/README.md) and [a working Core consumer](https://github.com/rattle-stack/core/tree/main/examples/standalone). A missing diagnostic alone cannot establish verification.
 
-CI installs the wheels in a fresh environment, tests both syntax grammars with TextMate, and checks the packaged extension's contents. The Linux job installs the wheels, checks which Core libraries enter the build and verifies generated projects against the public archive. Two deliberately broken examples must fail on the expected postconditions. For agent evaluation with pinned contracts, see [RattleBench](https://github.com/rattle-stack/rattlebench).
+CI installs the wheels in a fresh environment, tests both syntax grammars with TextMate, and checks the packaged extension's contents. The Linux job installs the wheels, checks which Core libraries enter the build and verifies generated projects against the public archive. Separate third-party consumers must build with only the requested target. Locked builds must preserve both lockfiles. Deliberately broken examples must fail on the expected postconditions. For agent evaluation with pinned contracts, see [RattleBench](https://github.com/rattle-stack/rattlebench).
 
 ## Development
 

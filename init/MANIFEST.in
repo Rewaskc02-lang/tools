@@ -1,0 +1,6 @@
+include CHECK.md PACKAGES.md test_*.py
+include examples/sample_data/rattle-package.json
+include examples/sample_data/MODULE.bazel
+include examples/sample_data/LICENSE
+include examples/sample_data/NOTICE
+recursive-include examples/sample_data/codec BUILD.bazel *.rt *.antt

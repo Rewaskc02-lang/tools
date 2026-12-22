@@ -3,14 +3,65 @@
 from collections.abc import Iterable
 from contextlib import ExitStack, contextmanager
 from hashlib import sha256
+from io import StringIO
 import os
 from pathlib import Path, PurePosixPath
 import re
 import stat
+import tokenize
 
 
 MEMBER_LIMIT = 4 * 1024 * 1024
 SOURCE_LIMIT = 32 * 1024 * 1024
+
+
+def require_layout(names: Iterable[str], labels: Iterable[str]) -> None:
+    required = {"MODULE.bazel", "LICENSE"}
+    for label in labels:
+        package = label.split("//", 1)[1].split(":", 1)[0]
+        for member in ("BUILD.bazel", "src/lib.rt", "proofs/Lib.antt"):
+            required.add(f"{package}/{member}" if package else member)
+    missing = required.difference(names)
+    if missing:
+        raise ValueError("Missing required files: " + ", ".join(sorted(missing)))
+
+
+def check_module(contents: bytes, module: str, version: str) -> None:
+    """Read literal identity fields in a conventional module() declaration only."""
+    # Starlark's ordinary keyword-argument declarations use Python token syntax.
+    # Never import, evaluate or run MODULE.bazel, even on the author side.
+    tokens = tokenize.generate_tokens(StringIO(contents.decode("utf-8")).readline)
+    stream = (t.string for t in tokens if t.type not in (
+        tokenize.COMMENT, tokenize.NL, tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT
+    ))
+    try:
+        first = next(stream)
+        if first != "module" or next(stream) != "(":
+            raise ValueError("Start MODULE.bazel with module(name = ..., version = ...).")
+        fields = {}
+        depth, arg = 1, []
+        for token in stream:
+            if token in ("(", "[", "{"):
+                depth += 1
+            elif token in (")", "]", "}"):
+                depth -= 1
+            if depth == 0 or (depth == 1 and token == ","):
+                if arg and arg[0] in ("name", "version"):
+                    if len(arg) != 3 or arg[1] != "=" or arg[0] in fields:
+                        raise ValueError("Use literal module name and version fields in MODULE.bazel.")
+                    fields[arg[0]] = arg[2]
+                if depth == 0:
+                    break
+                arg = []
+            else:
+                arg.append(token)
+        if depth != 0:
+            raise ValueError("Unterminated module declaration in MODULE.bazel.")
+    except (tokenize.TokenError, StopIteration, IndentationError) as exc:
+        raise ValueError("Cannot read the module declaration in MODULE.bazel.") from exc
+    for key, expected in (("name", module), ("version", version)):
+        if fields.get(key) not in {f'"{expected}"', f"'{expected}'"}:
+            raise ValueError(f"Expected literal {key} = {expected!r} in MODULE.bazel.")
 
 
 def source_name(name: str) -> str:

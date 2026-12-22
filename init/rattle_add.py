@@ -84,16 +84,22 @@ def _core_lock(path, name, selected, requested):
 
 def _update(path: Path, before: str | None, after: str) -> None:
     """Stage a full file in the same directory. Preserve permissions and recheck for edits."""
-    if before is None:
-        with path.open("x", encoding="utf-8", newline="\n") as f:
-            f.write(after)
-        return
-    mode = _writable(path)
-    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".rattle-add-", delete=False) as f:
+    mode = _writable(path) if before is not None else None
+    initial = before is None and os.name == "posix"
+    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".rattle-add-", delete=initial) as f:
         f.write(after.encode("utf-8"))
         f.flush()
         os.fsync(f.fileno())
-        os.chmod(f.name, mode & 0o777)
+        if initial:
+            # A first lock must be complete when visible and cannot overwrite a racing writer.
+            os.link(f.name, path)
+            return
+        if mode is not None:
+            os.chmod(f.name, mode & 0o777)
+    if before is None:
+        # Windows rename refuses an existing destination.
+        os.rename(f.name, path)
+        return
     if _read(path) != before or _writable(path) != mode:
         raise ValueError(f"Concurrent edit to {path.name}. Unapplied file retained at {f.name}.")
     os.replace(f.name, path)
