@@ -4,11 +4,13 @@
 
 [![Build, test and package](https://github.com/rattle-stack/tools/actions/workflows/test.yml/badge.svg)](https://github.com/rattle-stack/tools/actions/workflows/test.yml)
 
-Start a [Rattle](https://github.com/anthropics/rattle) library, review a contract change and find the proof obligation that broke. All three Python tools run offline with Python 3.11+ and the standard library. The VS Code extension works independently.
+Create a [Rattle](https://github.com/anthropics/rattle) library, add a dependency and check what the code promises. The Python tools use the standard library. Building a project needs a separate Rattle toolchain. The VS Code extension works independently.
 
 | I want to… | Use | First command or shortcut |
 | --- | --- | --- |
 | Start a library with a proof and build target | [Rattle Init](init/) | `rattle-init packets --vscode` |
+| Add a [Core library](https://github.com/rattle-stack/core/releases/tag/v0.1.0) to a generated project | [Rattle Add](init/README.md#select-libraries) | `rattle-add binary --dry-run` |
+| Check one target and capture its proof diagnostics | [Rattle Check](init/CHECK.md) | `rattle-check --json` |
 | Compare what two library versions promise | [Rattle Contracts](contracts/) | `rattle-contracts diff before.rt after.rt` |
 | See contract changes on each pull request | [GitHub Action](contracts/README.md#show-contract-changes-on-pull-requests) | `uses: rattle-stack/tools@2026.12.22` |
 | Read compiler failures and spot new ones | [Rattle Goals](goals/) | `rattle-goals --baseline old.log new.log` |
@@ -17,18 +19,36 @@ Start a [Rattle](https://github.com/anthropics/rattle) library, review a contrac
 ## Install
 
 ```sh
-pip install rattle-contracts rattle-goals rattle-init
+python3 -m pip install rattle-contracts rattle-goals "rattle-init==0.2.0"
 ```
 
 On PyPI: [rattle-contracts](https://pypi.org/project/rattle-contracts/), [rattle-goals](https://pypi.org/project/rattle-goals/), [rattle-init](https://pypi.org/project/rattle-init/). Python 3.11+, standard library only.
+
+## Start a packet reader
+
+```sh
+rattle-init packets --with binary --vscode
+cd packets
+rattle-contracts list --whole-file --public src/lib.rt
+rattle-add spans --dry-run
+rattle-add spans
+rattle-add --check
+rattle-check --dry-run
+```
+
+These commands work offline after installation. `rattle-init` includes `rattle-add` and `rattle-check`. The starter reads a big-endian length from a byte slice. Adding spans updates the build dependencies and prints an import while keeping your source intact.
+
+Use `rattle-init --list` to see all five libraries. The root Bazel module pins a [Core source archive](https://github.com/rattle-stack/core/releases/tag/v0.1.0) and its checksum. Bazel builds only the selected targets and their dependencies. For a customized build, `rattle-add --print binary` shows the setup without editing files.
+
+On [Linux with the compiler](init/README.md#check-the-example-on-linux), run `rattle-check` in the trusted project to build it. `rattle-check --json` sends structured results to stdout and Bazel logs to stderr. The [command reference](init/CHECK.md) explains the exit status and optional proof summaries.
 
 ## Try a real review in one minute
 
 ```sh
 git clone https://github.com/rattle-stack/tools.git rattlestack-tools
 cd rattlestack-tools
-python3 init/rattle_init.py packets --vscode
-python3 contracts/rattle_contracts.py list packets/src/lib.rt
+python3 init/rattle_init.py demo --vscode
+python3 contracts/rattle_contracts.py list demo/src/lib.rt
 python3 goals/rattle_goals.py goals/fixtures/distance.log
 ```
 
@@ -86,7 +106,7 @@ To install from a build, open a successful [main workflow run](https://github.co
 
 Project generation, contract inspection, highlighting and log parsing need no compiler. Running the generated library needs the Rattle toolchain. See [the setup instructions](init/README.md) and [a working Core consumer](https://github.com/rattle-stack/core/tree/main/examples/standalone). A missing diagnostic alone cannot establish verification.
 
-CI installs the wheels in a fresh environment, tests both syntax grammars with TextMate, and checks the packaged extension's contents. The Linux job builds a generated library, then requires the intended proof failure on a separate broken example. For agent evaluation with pinned contracts, see [RattleBench](https://github.com/rattle-stack/rattlebench).
+CI installs the wheels in a fresh environment, tests both syntax grammars with TextMate, and checks the packaged extension's contents. The Linux job installs the wheels, checks which Core libraries enter the build and verifies generated projects against the public archive. Two deliberately broken examples must fail on the expected postconditions. For agent evaluation with pinned contracts, see [RattleBench](https://github.com/rattle-stack/rattlebench).
 
 ## Development
 

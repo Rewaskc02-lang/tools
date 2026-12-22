@@ -36,6 +36,12 @@ jobs:
           cd "$RUNNER_TEMP"
           rattle-init demo --vscode
           rattle-contracts list demo/src/lib.rt --public --json
+          rattle-init telemetry --with binary --with linear --vscode
+          cd telemetry
+          rattle-contracts list --whole-file --public src/lib.rt
+          rattle-add --check --json
+          rattle-add spans
+          rattle-check --dry-run --json
       - name: Upload installable wheels
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -83,5 +89,9 @@ jobs:
           version: '0.1.0'
           sha256: 94dc2f19f27feeee0e90350d67dbfc0f532b18d9d28e5c50a3641145bb983963
           cache: 'false'
-      - name: Build a generated library and detect a broken postcondition
-        run: python3 ci/native.py
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: rattle-python-tools
+          path: ${{ runner.temp }}/verified-wheels
+      - name: Test packaged commands, selected dependencies and proof failures
+        run: bash ci/verify_wheels.sh "$RUNNER_TEMP/verified-wheels"

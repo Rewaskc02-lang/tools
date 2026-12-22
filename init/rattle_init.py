@@ -5,11 +5,20 @@ import json
 from pathlib import Path
 import re
 import sys
+from typing import NamedTuple
+
+
+__version__ = "0.2.0"
+
+
+def version_flag(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
 
 
 # The name must work in Bazel, a Rattle import and generated AnTT modules.
 _RESERVED = frozenset("""
-    all bazel_tools core platforms rattle std
+    all bazel_tools core platforms rattle std rattlestack_core
+    stack_bytes stack_spans stack_math stack_linear stack_binary
     as break const continue crate else ensures enum extern false fn for ghost if
     impl in let loop match mod mut pub requires result return self struct super
     trait true type unsafe use while
@@ -34,6 +43,159 @@ _GUIDE = (
     "https://github.com/anthropics/rattle/blob/"
     "3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/GUIDE.md"
 )
+
+
+# One reviewed source archive, independently selectable Bazel targets.
+# Bump the revision and checksum together after the Core verification run.
+CORE_VERSION = "0.1.0"
+CORE_SHA256 = "322c1cbb7606de90dec6f8cd5158f713c3e6b6c4832065e3f16f61c2567eb514"
+CORE_URL = (f"https://github.com/rattle-stack/core/releases/download/v{CORE_VERSION}/"
+            f"rattlestack-core-{CORE_VERSION}.zip")
+
+
+class Library(NamedTuple):
+    summary: str
+    imports: str
+    example: str
+    uses: tuple[str, ...] = ()
+
+
+LIBRARIES = {
+    "binary": Library(
+        "Read checked big- and little-endian words from byte slices",
+        "use stack_binary::read_u16_be;",
+        """/// Read a big-endian length at the front of a packet.
+#[total]
+pub fn packet_length(data: &[u8]) -> (usize, u16, bool)
+    ensures short { length data.now < 2 → result.0 ≡ 0 × result.2 ≡ false }
+    ensures empty { length data.now < 2 → result.1 ≡ 0 }
+    ensures full { 2 ≤ length data.now → result.0 ≡ 2 × result.2 ≡ true }
+    ensures word {
+        2 ≤ length data.now →
+            result.1 ≡ get_or data.now 0 0 * 256 + get_or data.now 1 0
+    }
+{
+    read_u16_be(data, 0)
+}""",
+        ("bytes",),
+    ),
+    "bytes": Library(
+        "Encode and decode unsigned words in wire order",
+        "use stack_bytes::read_be;",
+        """/// Combine a pair of wire bytes into a port number.
+#[total]
+pub fn port(high: u8, low: u8) -> u16
+    ensures wire { result ≡ high * 256 + low }
+{
+    read_be(high, low)
+}""",
+    ),
+    "linear": Library(
+        "Compute vector products, squared lengths and unit directions",
+        "use stack_linear::normalize2_f32;",
+        """/// Return a unit direction or the zero vector for invalid input.
+#[total]
+pub fn direction(x: f32, y: f32) -> (f32, f32)
+    ensures invalid { valid2 x y ≡ false → result.0 ≡ zero × result.1 ≡ zero }
+    ensures first { valid2 x y ≡ true → canonicalize result.0 ≡ component x (dot2 x y x y) }
+    ensures second { valid2 x y ≡ true → canonicalize result.1 ≡ component y (dot2 x y x y) }
+{
+    normalize2_f32((x, y))
+}""",
+        ("math",),
+    ),
+    "math": Library(
+        "Compute reciprocal square roots with explicit floating-point rules",
+        "use stack_math::rsqrt_f32;",
+        """/// Return the reciprocal length from a squared length.
+#[total]
+pub fn inverse_length(squared: f32) -> f32
+    ensures ieee { canonicalize result ≡ reciprocal binary32 (sqrt binary32 (canonicalize squared)) }
+{
+    rsqrt_f32(squared)
+}""",
+    ),
+    "spans": Library(
+        "Consume an exact length or preserve the cursor on short input",
+        "use stack_spans::take_exact;",
+        """/// Reserve four bytes for a header.
+#[total]
+pub fn header(cursor: u32, size: u32) -> (u32, u32)
+    requires { cursor ≤ size }
+    ensures short { size < cursor + 4 → result.0 ≡ cursor × result.1 ≡ 0 }
+    ensures full { cursor + 4 ≤ size → result.0 ≡ cursor + 4 × result.1 ≡ 4 }
+{
+    take_exact(cursor, 4, size)
+}""",
+    ),
+}
+
+
+def label(lib: str) -> str:
+    if lib not in LIBRARIES:
+        raise ValueError(f"unknown Core target {lib!r}")
+    return f"@rattlestack_core//{lib}:stack_{lib}"
+
+
+def catalog() -> str:
+    lines = [f"Core {CORE_VERSION}"]
+    for lib, info in LIBRARIES.items():
+        also = f" (uses {', '.join(info.uses)})" if info.uses else ""
+        lines.append(f"  {lib:<8} {info.summary}{also}")
+    return "\n".join(lines)
+
+
+def core_override() -> str:
+    return f'''bazel_dep(name = "rattlestack_core", version = "{CORE_VERSION}")
+archive_override(
+    module_name = "rattlestack_core",
+    urls = ["{CORE_URL}"],
+    sha256 = "{CORE_SHA256}",
+    strip_prefix = "rattlestack-core-{CORE_VERSION}",
+)
+'''
+
+
+def _module(name: str, core: bool) -> str:
+    base = f'module(name = "{name}")\n\nbazel_dep(name = "rattle")\n'
+    return base + ("\n" + core_override() if core else "")
+
+
+def _build(name: str, libs: tuple[str, ...]) -> str:
+    deps = ""
+    if libs:
+        labels = "".join(f'        "{label(lib)}",\n' for lib in libs)
+        deps = f"    deps = [\n{labels}    ],\n"
+    return f'''load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "{name}",
+    visibility = ["//visibility:public"],
+{deps})
+'''
+
+
+def _starter(libs: tuple[str, ...]) -> str:
+    if not libs:
+        return _SOURCE
+    imports = "\n".join(LIBRARIES[lib].imports for lib in libs)
+    ghosts = []
+    if "binary" in libs:
+        ghosts.append("from native.List use get_or")
+    if "linear" in libs:
+        ghosts.append("from Rattle.stack_linear.specs use valid2, zero, component, dot2")
+    if "math" in libs:
+        ghosts.extend((
+            "from RattleIeee.Float use binary32, canonicalize",
+            "from RattleIeee.Arithmetic use sqrt",
+            "from Rattle.core.specs.Numbers.F64.Plain use reciprocal",
+        ))
+    elif "linear" in libs:
+        ghosts.append("from RattleIeee.Float use canonicalize")
+    if ghosts:
+        imports += "\n\n" + "\n".join(f"ghost {{ {stmt} }};" for stmt in ghosts)
+    examples = "\n\n".join(LIBRARIES[lib].example for lib in libs)
+    return f"{imports}\n\n{examples}\n"
 
 
 def _name(value: str) -> str:
@@ -67,7 +229,7 @@ def _tasks(name: str) -> str:
     return json.dumps({"version": "2.0.0", "tasks": [task]}, indent=2) + "\n"
 
 
-def _readme(name: str, command: str, vscode: bool) -> str:
+def _readme(name: str, command: str, vscode: bool, libs: tuple[str, ...] = ()) -> str:
     editor = ""
     if vscode:
         editor = """
@@ -78,10 +240,28 @@ for the `$rattle` problem matcher. Open this directory with `RATTLE_HOME` set
 in VS Code's environment and run **Tasks: Run Build Task**. Check **Problems**
 for source locations and the terminal for proof details.
 """
+    description = """The `identity` function in [src/lib.rt](src/lib.rt) promises to return
+its input for every `u16` value. The `preserved` clause states that promise."""
+    example = """To see a failed proof, change only the body of `identity` to `0` and rebuild.
+Look for `returns-clause-preserved` in the output. Restore `value` and
+run the build again. A successful build should exit with status 0."""
+    if libs:
+        lines = [
+            f"- [stack_{lib}](https://github.com/rattle-stack/core/tree/v{CORE_VERSION}/{lib}) — {LIBRARIES[lib].summary}"
+            for lib in libs
+        ]
+        description = (
+            "The [starter](src/lib.rt) uses these RattleStack Core targets.\n\n"
+            + "\n".join(lines)
+            + f"\n\nThe root MODULE.bazel pins Core to `{CORE_VERSION}` "
+            "and checks the downloaded archive digest."
+        )
+        example = ("Inspect the public functions with `rattle-contracts list --whole-file --public src/lib.rt`. "
+                   "This optional reader shows the written contracts. Use the build for proof checking.")
     return f"""# {name}
 
-The `identity` function in [src/lib.rt](src/lib.rt) promises to return
-its input for every `u16` value. The `preserved` clause states that promise.
+{description}
+
 [proofs/Lib.antt](proofs/Lib.antt) selects the automatic AnTT tactic.
 
 ## Check the library
@@ -94,9 +274,7 @@ and `rattle/build/rattle`. Run this command from the project root.
 {command}
 ```
 
-To see a failed proof, change only the body of `identity` to `0` and rebuild.
-Look for `returns-clause-preserved` in the output. Restore `value` and
-run the build again. A successful build should exit with status 0.
+{example}
 {editor}
 ## Attribution
 
@@ -106,20 +284,14 @@ at Anthropic PBC. See the [Apache License 2.0](https://www.apache.org/licenses/L
 """
 
 
-def _files(name: str, command: str, vscode: bool) -> dict[str, str]:
+def _files(name: str, command: str, vscode: bool, libs: tuple[str, ...] = ()) -> dict[str, str]:
     files = {
-        "MODULE.bazel": f'module(name = "{name}")\n\nbazel_dep(name = "rattle")\n',
-        "BUILD.bazel": f'''load("@rattle//bazel:rules.bzl", "rattle_library")
-
-rattle_library(
-    name = "{name}",
-    visibility = ["//visibility:public"],
-)
-''',
-        "src/lib.rt": _SOURCE,
+        "MODULE.bazel": _module(name, bool(libs)),
+        "BUILD.bazel": _build(name, libs),
+        "src/lib.rt": _starter(libs),
         "proofs/Lib.antt": _PROOFS,
-        ".gitignore": "bazel-*\nMODULE.bazel.lock\n",
-        "README.md": _readme(name, command, vscode),
+        ".gitignore": "bazel-*\n",
+        "README.md": _readme(name, command, vscode, libs),
     }
     if vscode:
         files[".vscode/tasks.json"] = _tasks(name)
@@ -140,13 +312,25 @@ def main(argv: list[str] | None = None) -> int:
         prog="rattle-init", allow_abbrev=False,
         description="Create a new Bazel Rattle library in the current directory.",
     )
-    parser.add_argument("name", type=_name, help="library and folder name, e.g. packet_2")
+    version_flag(parser)
+    parser.add_argument("name", nargs="?", type=_name, help="library and folder name, e.g. packet_2")
     parser.add_argument("--dry-run", action="store_true", help="preview files without writing")
     parser.add_argument("--vscode", action="store_true", help="include a $rattle build task")
+    parser.add_argument("--with", action="append", dest="libraries", choices=sorted(LIBRARIES),
+                        default=[], help="include a pinned Core target and example. Repeat for multiple targets")
+    parser.add_argument("--list", action="store_true", help="show available Core targets")
     args = parser.parse_args(argv)
+    if args.list:
+        if args.name or args.vscode or args.libraries or args.dry_run:
+            parser.error("use --list on its own")
+        print(catalog())
+        return 0
+    if args.name is None:
+        parser.error("provide a new library name")
+    libraries = tuple(sorted(set(args.libraries)))
     root = Path(args.name)
     command = " ".join(["bazel", *_build_args(args.name, '"$RATTLE_HOME/rattle"')])
-    files = _files(args.name, command, args.vscode)
+    files = _files(args.name, command, args.vscode, libraries)
 
     try:
         if args.dry_run:
@@ -166,6 +350,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"rattle-init: {error}", file=sys.stderr)
         return 2
 
+    if libraries:
+        print(f"Core {CORE_VERSION} - direct targets: {', '.join(libraries)}")
     if args.dry_run:
         print(f"Would create //:{args.name}")
         for path in files:
@@ -179,7 +365,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     print(f"Created {root}/ with target //:{args.name}.")
-    print("To check it on Linux with RATTLE_HOME set, run")
+    print("On Linux with RATTLE_HOME set, use rattle-check in your new project or run")
     print(f"  cd ./{root}\n  {command}")
     return 0
 

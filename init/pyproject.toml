@@ -4,16 +4,24 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rattle-init"
-version = "0.1.0"
-description = "Create a Bazel Rattle library with an example contract and AnTT proof setup"
+version = "0.2.0"
+description = "Create Rattle libraries, add pinned Core targets and check builds with Bazel"
 requires-python = ">=3.11"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 dependencies = []
 
+[project.urls]
+Documentation = "https://github.com/rattle-stack/tools/tree/main/init"
+Source = "https://github.com/rattle-stack/tools"
+Issues = "https://github.com/rattle-stack/tools/issues"
+"Core libraries" = "https://github.com/rattle-stack/core/releases/tag/v0.1.0"
+
 [project.scripts]
 rattle-init = "rattle_init:main"
+rattle-add = "rattle_add:main"
+rattle-check = "rattle_check:main"
 
 [tool.setuptools]
-py-modules = ["rattle_init"]
+py-modules = ["rattle_init", "rattle_add", "rattle_check"]

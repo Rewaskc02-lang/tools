@@ -1,0 +1,182 @@
+"""Public consumer workflow and safe edits to generated Bazel projects."""
+import contextlib
+import io
+import itertools
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import rattle_add as add
+import rattle_check as check
+import rattle_init as init
+
+
+class PackageTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="rattle-core-workflow-")))
+        self.enterContext(contextlib.chdir(self.folder))
+
+    def invoke(self, fn, *args, expect=0):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                code = fn(list(args))
+            except SystemExit as exc:
+                code = exc.code
+        self.assertEqual(code, expect, err.getvalue())
+        if not expect:
+            self.assertEqual(err.getvalue(), "")
+        return (err if expect else out).getvalue()
+
+    def test_every_nonempty_subset(self):
+        for k in range(1, len(init.LIBRARIES) + 1):
+            for libs in itertools.combinations(init.LIBRARIES, k):
+                flags = [arg for lib in reversed(libs) for arg in ("--with", lib)]
+                app = "_".join(libs)
+                self.invoke(init.main, app, "--vscode", *flags)
+                with contextlib.chdir(app):
+                    source = Path("src/lib.rt").read_text()
+                    module = Path("MODULE.bazel").read_text()
+                    build = Path("BUILD.bazel").read_text()
+                    self.assertEqual(module.count("archive_override("), 1)
+                    self.assertEqual(module.count(init.CORE_SHA256), 1)
+                    self.assertIn(init.CORE_URL, module)
+                    self.assertIn(init.CORE_VERSION, module)
+                    for key, spec in init.LIBRARIES.items():
+                        expected = int(key in libs)
+                        self.assertEqual(source.count(spec.imports), expected)
+                        self.assertEqual(build.count(init.label(key)), expected)
+                        self.assertEqual(source.count(spec.example), expected)
+                    self.assertNotIn("identity(", source)
+                    self.assertEqual(add.inspect(Path("."))[:2], (app, libs))
+                    preview = json.loads(self.invoke(check.main, "--json", "--dry-run"))
+                    self.assertEqual(preview["status"], "dry_run")
+                    self.assertEqual(preview["target"], "//:" + app)
+
+    def test_static_metadata(self):
+        self.assertIn("binary", self.invoke(init.main, "--list"))
+        listing = json.loads(self.invoke(add.main, "--list", "--json"))
+        self.assertEqual(listing["module"], "rattlestack_core")
+        self.assertRegex(listing["sha256"], "^[0-9a-f]{64}$")
+        direct = {x["library"]: x["uses"] for x in listing["targets"]}
+        self.assertEqual(direct, {"bytes": [], "math": [], "spans": [],
+                                  "binary": ["bytes"], "linear": ["math"]})
+        snippet = self.invoke(add.main, "--print", "binary", "binary")
+        self.assertEqual(snippet.count("archive_override("), 1)
+        self.assertEqual(snippet.count(init.label("binary")), 1)
+        self.assertNotIn(init.label("bytes"), snippet)
+        self.assertFalse(list(self.folder.iterdir()))
+
+    def test_add_preserves_source_and_handles_repeats(self):
+        self.invoke(init.main, "consumer")
+        with contextlib.chdir("consumer"):
+            contents = Path("src/lib.rt").read_bytes() + b"// A user's work.\n"
+            Path("src/lib.rt").write_bytes(contents)
+            before = add.inspect(Path("."))
+            self.assertFalse(json.loads(self.invoke(add.main,"--check","--json"))["configured"])
+            diff = self.invoke(add.main, "--dry-run", "binary")
+            self.assertIn(init.CORE_SHA256,diff)
+            self.assertIn(init.label("binary"),diff)
+            self.assertEqual(before, add.inspect(Path(".")))
+            self.invoke(add.main, "binary")
+            self.invoke(add.main, "math", "binary", "math")
+            self.assertEqual(Path("src/lib.rt").read_bytes(), contents)
+            current = add.inspect(Path("."))
+            self.assertEqual(current[1], ("binary", "math"))
+            self.assertIn("already", self.invoke(add.main, "math"))
+            self.assertEqual(current, add.inspect(Path(".")))
+            self.assertEqual(Path("MODULE.bazel").read_text().count("archive_override("), 1)
+
+    def test_unknown_dependency_and_module_collisions(self):
+        for args in (("app","--with","invalid"), ("stack_binary",), ("stack_linear",),
+                     ("rattlestack_core",), ("--list","app"), ("--with","spans")):
+            self.invoke(init.main,*args,expect=2)
+        for args in ((), ("not_a_package",), ("--check","bytes"), ("--json","bytes")):
+            self.invoke(add.main,*args,expect=2)
+        self.assertFalse(list(self.folder.iterdir()))
+
+    def test_pin_and_build_drift_are_never_overwritten(self):
+        for i, key in enumerate(("MODULE.bazel","BUILD.bazel")):
+            self.invoke(init.main, "app"+str(i), "--with", "bytes")
+            with contextlib.chdir("app"+str(i)):
+                path = Path(key)
+                edited = path.read_text().replace(init.CORE_SHA256,"0"*64) + "# custom\n"
+                path.write_text(edited)
+                for args in (("--check",), ("linear",), ("--dry-run","binary")):
+                    self.invoke(add.main, *args, expect=2)
+                self.assertEqual(path.read_text(), edited)
+
+    def test_invalid_configuration_is_machine_readable(self):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.assertEqual(add.main(["--check", "--json"]), 2)
+        self.assertIn("MODULE.bazel", json.loads(output.getvalue())["error"])
+
+    def test_linked_files_are_refused(self):
+        self.invoke(init.main, "base")
+        Path("linked").mkdir()
+        for name in ("BUILD.bazel","MODULE.bazel"):
+            (Path("linked") / name).symlink_to(Path("../base") / name)
+        self.invoke(add.main, "--project","linked","bytes",expect=2)
+        self.assertEqual(add.inspect(Path("base"))[1], ())
+
+    def test_read_only_build_refuses_both_updates(self):
+        self.invoke(init.main, "consumer")
+        with contextlib.chdir("consumer"):
+            before = add.inspect(Path("."))
+            build = Path("BUILD.bazel")
+            mode = build.stat().st_mode
+            try:
+                build.chmod(0o444)
+                self.assertIn("read-only", self.invoke(add.main, "binary", expect=2))
+                self.assertIn(init.label("binary"), self.invoke(add.main, "--dry-run", "binary"))
+                self.assertEqual(before, add.inspect(Path(".")))
+            finally:
+                build.chmod(mode)
+
+    def test_crlf_preserved_per_file(self):
+        self.invoke(init.main, "wire")
+        with contextlib.chdir("wire"):
+            build = Path("BUILD.bazel")
+            build.write_bytes(build.read_bytes().replace(b"\n", b"\r\n"))
+            self.invoke(add.main, "binary")
+            self.invoke(add.main, "bytes")
+            self.assertIn(b"\r\n", build.read_bytes())
+            self.assertNotIn(b"\n", build.read_bytes().replace(b"\r\n", b""))
+            self.assertNotIn(b"\r", Path("MODULE.bazel").read_bytes())
+            self.assertEqual(add.inspect(Path("."))[1], ("binary", "bytes"))
+            build.write_bytes(build.read_bytes().replace(b"\r\n", b"\n", 1))
+            self.assertIn("line endings", self.invoke(add.main, "linear", expect=2))
+
+    def test_ascii_console_never_leaves_empty_project(self):
+        output = io.TextIOWrapper(io.BytesIO(), encoding="ascii", write_through=True)
+        with contextlib.redirect_stdout(output):
+            self.assertEqual(init.main(["wire", "--with", "binary"]), 0)
+            self.assertEqual(add.main(["--project", "wire", "linear"]), 0)
+        self.assertTrue(Path("wire/src/lib.rt").is_file())
+
+    def test_partial_update_recovers_without_losing_user_files(self):
+        self.invoke(init.main, "app")
+        calls = []
+        def interrupt(path,before,after):
+            calls.append(path.name)
+            if path.name == "BUILD.bazel":
+                raise OSError("interrupted")
+            real_update(path,before,after)
+        real_update = add._update
+        with patch.object(add,"_update",side_effect=interrupt):
+            self.invoke(add.main, "--project","app","spans",expect=2)
+        self.assertEqual(calls, ["MODULE.bazel","BUILD.bazel"])
+        self.assertEqual(add.inspect(Path("app"))[1], ())
+        state = json.loads(self.invoke(add.main, "--project", "app", "--check", "--json"))
+        self.assertFalse(state["configured"])
+        self.assertEqual(state["pin"]["targets"], [])
+        self.assertEqual(state["pin"]["sha256"], init.CORE_SHA256)
+        self.invoke(add.main, "--project","app","spans")
+        self.assertEqual(add.inspect(Path("app"))[1], ("spans",))
+
+
+if __name__ == "__main__":
+    unittest.main()

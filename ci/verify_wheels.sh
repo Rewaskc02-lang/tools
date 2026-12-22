@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Verify an init-only install before exposing optional readers to the tests.
+set -euo pipefail
+wheels="$1"
+python3 -m venv "$RUNNER_TEMP/check-env"
+source "$RUNNER_TEMP/check-env/bin/activate"
+python -m pip install --no-index --no-deps "$wheels"/rattle_init-*.whl
+(
+  cd "$RUNNER_TEMP"
+  rattle-init init_only
+  cd init_only
+  rattle-add binary --dry-run
+  rattle-add binary
+  rattle-add --check --json
+  rattle-check --dry-run --json
+)
+python -m pip install --no-index --no-deps "$wheels"/*.whl
+python ci/check_installed.py
+python ci/native.py
