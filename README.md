@@ -14,11 +14,11 @@ Create a [Rattle](https://github.com/anthropics/rattle) library, add a dependenc
 | Verify the package selection and inspect the graph | [Rattle Lock](init/README.md#lock-dependencies) | `rattle-lock --check --json` |
 | Check one target and capture its proof diagnostics | [Rattle Check](init/CHECK.md) | `rattle-check --json` |
 | Compare what two library versions promise | [Rattle Contracts](contracts/) | `rattle-contracts diff before.rt after.rt` |
-| See contract changes on each pull request | [GitHub Action](contracts/README.md#show-contract-changes-on-pull-requests) | `uses: rattle-stack/tools@9d682221f4d4681beb0ab2283903dc4e6a3b944d` |
+| See contract changes on each pull request | [GitHub Action](https://github.com/rattle-stack/contract-diff) | `uses: rattle-stack/contract-diff@v1.0.0` |
 | Read compiler failures and spot new ones | [Rattle Goals](goals/) | `rattle-goals --baseline old.log new.log` |
 | Edit Rattle and AnTT in VS Code | [Rattle and AnTT](vscode/) | Type `rtfn` in a `.rt` file or `atproofs` in a `.antt` file |
 
-The [contract review Action](action.yml) identifies the file and line for changed imports, types and other declarations. It also flags added or removed public functions and explicit totality guarantees. Unreadable files leave the review incomplete. The table pins the [reviewed implementation](https://github.com/rattle-stack/tools/commit/9d682221f4d4681beb0ab2283903dc4e6a3b944d).
+[Contract Diff](https://github.com/rattle-stack/contract-diff) now has its own releases. It identifies line locations, changes to public functions and totality guarantees, and incomplete reviews. Its [workflow example](https://github.com/rattle-stack/contract-diff#add-it-to-a-pull-request) uses read-only access. Pin `rattle-stack/contract-diff@489edd6cb63dd9bdb066de7b0a0843500caa150d` for the exact v1.0.0 code. Existing pins to [the original Action](action.yml) still work.
 
 ## Install
 
@@ -27,6 +27,8 @@ python3 -m pip install rattle-contracts rattle-goals "rattle-init==0.3.0"
 ```
 
 On PyPI: [rattle-contracts](https://pypi.org/project/rattle-contracts/), [rattle-goals](https://pypi.org/project/rattle-goals/), [rattle-init](https://pypi.org/project/rattle-init/). Python 3.11+, standard library only.
+
+For Docker, the [Tools container](container/) bundles all seven commands in a non-root image for Linux AMD64 and ARM64. It includes the build preview. Verification uses a separately installed compiler.
 
 ## Start a packet reader
 

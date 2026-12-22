@@ -195,10 +195,10 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: rattle-stack/tools@main
+      - uses: rattle-stack/contract-diff@v1.0.0
 ```
 
-Pin a commit in place of `main` if you want fixed behavior. By default the job
+See [Contract Diff](https://github.com/rattle-stack/contract-diff) for the standalone Action. Pin a commit in place of the version tag for fixed behavior. By default the job
 passes and leaves the decision to a reviewer. Set `fail-on-change: true` to fail
 it if a contract changed or a file could not be read.
 

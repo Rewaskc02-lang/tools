@@ -1,0 +1,126 @@
+name: Build and publish the Tools container
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish both tested images and their combined version to GHCR
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tools-container
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/rattle-stack/tools
+  VERSION: "0.3.0"
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, arch: amd64 }
+          - { runner: ubuntu-24.04-arm, arch: arm64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    env:
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Download only the reviewed wheels
+        working-directory: container
+        run: |
+          python3 -m pip --isolated --disable-pip-version-check download \
+            --require-hashes --only-binary=:all: --no-deps -r requirements.txt -d wheels
+      - name: Build and test with no network access inside the container
+        shell: bash
+        run: |
+          candidate="rattlestack-tools:$ARCH"
+          docker buildx build --platform "linux/$ARCH" --pull --network=none --load \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --provenance=false --tag "$candidate" container
+          test "$(docker inspect --format '{{.Architecture}}' "$candidate")" = "$ARCH"
+          test "$(docker inspect --format '{{.Config.User}}' "$candidate")" = "65532:65532"
+          opts=(--network none --read-only --cap-drop=ALL --security-opt=no-new-privileges)
+          docker run "${opts[@]}" "$candidate" | grep -F 'binary'
+          mkdir "$RUNNER_TEMP/client"
+          opts+=(--user "$(id -u):$(id -g)" -v "$RUNNER_TEMP/client:/work")
+          docker run "${opts[@]}" "$candidate" rattle-init example --with binary
+          docker run "${opts[@]}" "$candidate" rattle-lock --project example --check
+          docker run "${opts[@]}" -w /work/example "$candidate" rattle-check --dry-run --json
+          test "$(stat -c '%u' "$RUNNER_TEMP/client/example/rattle.lock")" = "$(id -u)"
+          docker image save -o "$RUNNER_TEMP/$ARCH.tar" "$candidate"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: inputs.publish
+        with:
+          name: tested-tools-${{ matrix.arch }}
+          path: ${{ runner.temp }}/${{ matrix.arch }}.tar
+          if-no-files-found: error
+          retention-days: 2
+
+  publish:
+    if: inputs.publish && github.ref == 'refs/heads/main' && github.repository == 'rattle-stack/tools'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      packages: write
+      contents: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: tested-tools-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/images
+      - name: Load the two tested images without executing them
+        run: |
+          for arch in amd64 arm64; do
+            docker load -i "$RUNNER_TEMP/images/$arch.tar"
+            ref="rattlestack-tools:$arch"
+            test "$(docker image inspect --format '{{.Architecture}}' "$ref")" = "$arch"
+            test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$ref")" = "$GITHUB_SHA"
+            test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$ref")" = "$VERSION"
+          done
+      - name: Publish a new version and verify the manifest
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DOCKER_CONFIG: ${{ runner.temp }}/registry-login
+        run: |
+          mkdir -m 700 "$DOCKER_CONFIG"
+          echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          tags=(--tag "$IMAGE:$VERSION")
+          # Protect existing release tags. Do not move a previous latest alias.
+          for tag in "$VERSION" "$VERSION-amd64" "$VERSION-arm64" latest; do
+            if out=$(docker buildx imagetools inspect "$IMAGE:$tag" 2>&1); then
+              if [[ "$tag" == latest ]]; then continue; fi
+              echo "Tag already exists: $tag" >&2
+              exit 1
+            fi
+            if ! grep -Eiq 'not found|manifest unknown|name unknown|404' <<<"$out"; then
+              echo "$out" >&2
+              exit 1
+            fi
+            if [[ "$tag" == latest ]]; then tags+=(--tag "$IMAGE:latest"); fi
+          done
+          refs=()
+          for arch in amd64 arm64; do
+            ref="$IMAGE:$VERSION-$arch"
+            docker tag "rattlestack-tools:$arch" "$ref"
+            docker push "$ref" | tee "$RUNNER_TEMP/push-$arch.log"
+            digest=$(awk '/digest: sha256:/ {print $3}' "$RUNNER_TEMP/push-$arch.log" | tail -1)
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            refs+=("$IMAGE@$digest")
+          done
+          docker buildx imagetools create "${tags[@]}" "${refs[@]}"
+          docker buildx imagetools inspect "$IMAGE:$VERSION"
+          docker buildx imagetools inspect --raw "$IMAGE:$VERSION" \
+            | jq -e '([.manifests[].platform | select(.os == "linux") | .architecture] | sort) == ["amd64","arm64"]'
