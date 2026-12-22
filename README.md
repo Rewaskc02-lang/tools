@@ -12,9 +12,11 @@ Create a [Rattle](https://github.com/anthropics/rattle) library, add a dependenc
 | Add a [Core library](https://github.com/rattle-stack/core/releases/tag/v0.1.0) to a generated project | [Rattle Add](init/README.md#select-libraries) | `rattle-add binary --dry-run` |
 | Check one target and capture its proof diagnostics | [Rattle Check](init/CHECK.md) | `rattle-check --json` |
 | Compare what two library versions promise | [Rattle Contracts](contracts/) | `rattle-contracts diff before.rt after.rt` |
-| See contract changes on each pull request | [GitHub Action](contracts/README.md#show-contract-changes-on-pull-requests) | `uses: rattle-stack/tools@2026.12.22` |
+| See contract changes on each pull request | [GitHub Action](contracts/README.md#show-contract-changes-on-pull-requests) | `uses: rattle-stack/tools@9d682221f4d4681beb0ab2283903dc4e6a3b944d` |
 | Read compiler failures and spot new ones | [Rattle Goals](goals/) | `rattle-goals --baseline old.log new.log` |
 | Edit Rattle and AnTT in VS Code | [Rattle and AnTT](vscode/) | Type `rtfn` in a `.rt` file or `atproofs` in a `.antt` file |
+
+The [contract review Action](action.yml) identifies the file and line for changed imports, types and other declarations. It also flags added or removed public functions and explicit totality guarantees. Unreadable files leave the review incomplete. The table pins the [reviewed implementation](https://github.com/rattle-stack/tools/commit/9d682221f4d4681beb0ab2283903dc4e6a3b944d).
 
 ## Install
 
