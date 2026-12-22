@@ -23,8 +23,10 @@ def graph(folder, expected):
     print("Checked Core closure", sorted(found), flush=True)
 
 
-def verify(folder, target=None, expected=None):
+def verify(folder, target=None, expected=None, *, locked=False):
     args = ["rattle-check", "--json"]
+    if locked:
+        args.append("--locked")
     if target is not None:
         args.extend(["--target", target])
     result = subprocess.run(args, cwd=folder, text=True, stdout=subprocess.PIPE)
@@ -40,15 +42,43 @@ def verify(folder, target=None, expected=None):
         valid = report["status"] == "failed" and result.returncode != 0 and goals == [expected]
     if not valid:
         raise RuntimeError(report)
-    print("Checked", report["target"], "with goals", goals, flush=True)
+    if locked and "--lockfile_mode=error" not in report["command"]:
+        raise RuntimeError("Strict Bazel lock enforcement was absent")
+    print("Checked", report["target"], "with goals", goals, "locked" if locked else "", flush=True)
+
+
+def locked_build(project):
+    locks = [project / name for name in ("rattle.lock", "MODULE.bazel.lock")]
+    before = [path.read_bytes() for path in locks]
+    verify(project, locked=True)
+    if [path.read_bytes() for path in locks] != before:
+        raise RuntimeError("A locked build changed dependency state")
+    print("Strict build preserved both locks", project.name, flush=True)
 
 
 def external(root):
     """Exercise the public commands with an independently versioned module."""
     manifest = Path(__file__).resolve().parents[1] / "init/examples/sample_data/rattle-package.json"
     dist = root / "local release"
-    run(root, "rattle-pack", manifest, "--out", dist)
+    release = os.environ.get("RATTLE_SAMPLE_RELEASE")
+    args = ["rattle-pack", manifest, "--out", dist]
+    if release:
+        if not re.fullmatch(r"rattle-init-v[0-9]+\.[0-9]+\.[0-9]+", release):
+            raise ValueError("Invalid example release tag")
+        base = f"https://github.com/rattle-stack/tools/releases/download/{release}/"
+        args.extend(["--url", base + "sample_data-1.0.0.zip"])
+    run(root, *args)
     catalog = dist / "catalog.json"
+    if release:
+        # Only use published metadata that is identical to a fresh package
+        # of the reviewed fixture. Bazel then checks the remote ZIP digest.
+        remote = run(root, "curl", "--fail", "--silent", "--show-error", "--location",
+                     "--retry", "3", "--max-time", "45", base + "catalog.json")
+        if remote != catalog.read_text(encoding="utf-8"):
+            raise ValueError("Published catalog differs from the reviewed sample")
+        print("Verified published catalog", release, flush=True)
+    else:
+        print("Checking local ZIP and catalog", flush=True)
     module = None
     for key, name, crate, other, caller in (
         ("wire", "sender", "packet_reader", "text_reader", """
@@ -78,8 +108,15 @@ pub fn digit(byte: u8) -> (u8, bool)
         project = root / name
         pin = (project / "MODULE.bazel").read_text()
         build = (project / "BUILD.bazel").read_text()
-        if pin.count(plan["module_bazel"]) != 1 or build.count(label) != 1 or other in build:
+        locked = json.loads(run(project, "rattle-lock", "--check", "--catalog", catalog, "--json"))
+        if (locked["direct"] != [key] or locked["closure"] != [key] or
+                locked["sha256"] != plan["sha256"] or build.count(label) != 1 or other in build):
             raise ValueError(f"Project does not implement the preview for {key}")
+        if release:
+            if pin.count(plan["module_bazel"]) != 1 or locked["vendored_files"]:
+                raise ValueError("Expected the reviewed remote archive override")
+        elif "local_path_override(" not in pin or locked["vendored_files"] != 9 or "file://" in pin:
+            raise ValueError("Local packages must be portable verified sources")
         # Build the first project as generated. Place the second consumer under
         # the same root to reuse the cold Rattle proof build.
         if module is None:
@@ -102,6 +139,8 @@ pub fn digit(byte: u8) -> (u8, bool)
             raise ValueError(f"Unexpected dependencies for {target}: {exports}")
         print("Checked external dependency", label, "without", other, flush=True)
         verify(module, None if module == project else target)
+        if module == project:
+            locked_build(project)
 
     # A real external call still needs to meet the client's own contract.
     source = module / "src/lib.rt"
@@ -126,7 +165,7 @@ def main():
     starter = root / "starter"
     starter.mkdir()
     run(starter, "rattle-init", "demo", "--with", "binary", "--vscode")
-    for name in ("MODULE.bazel", "BUILD.bazel"):
+    for name in ("MODULE.bazel", "BUILD.bazel", "rattle.lock"):
         if (app / name).read_bytes() != (starter / "demo" / name).read_bytes():
             raise RuntimeError(f"The first rattle-add produced a different {name}")
     verify(app)
@@ -136,6 +175,7 @@ def main():
     if (app / "src/lib.rt").read_bytes() != source:
         raise RuntimeError("rattle-add modified source")
     verify(app)
+    locked_build(app)
 
     # Build the generated starters and negative controls as subpackages of the
     # same module so the proof cache is shared.

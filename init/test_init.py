@@ -47,8 +47,10 @@ class InitTests(unittest.TestCase):
         files = self.snapshot()
         self.assertEqual(set(files), {
             "demo/MODULE.bazel", "demo/BUILD.bazel", "demo/src/lib.rt",
-            "demo/proofs/Lib.antt", "demo/README.md", "demo/.gitignore",
+            "demo/proofs/Lib.antt", "demo/README.md", "demo/.gitignore", "demo/rattle.lock",
         })
+        self.assertEqual(json.loads(files['demo/rattle.lock']),
+                         dict(schema='rattle-lock/1', project='demo', direct=[], package=None))
         self.assertIn(b'module(name = "demo")', files["demo/MODULE.bazel"])
         self.assertIn(b'bazel_dep(name = "rattle")', files["demo/MODULE.bazel"])
         build = files["demo/BUILD.bazel"].decode()

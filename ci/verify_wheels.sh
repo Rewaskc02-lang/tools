@@ -13,6 +13,7 @@ python -m pip install --no-index --no-deps "$wheels"/rattle_init-*.whl
   rattle-add binary --dry-run
   rattle-add binary
   rattle-add --check --json
+  rattle-lock --check --json
   rattle-check --dry-run --json
 )
 python -m pip install --no-index --no-deps "$wheels"/*.whl

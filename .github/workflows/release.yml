@@ -60,6 +60,9 @@ jobs:
           name: dist
           path: ${{ runner.temp }}/verified-wheels
       - name: Test packaged commands, selected dependencies and proof failures
+        env:
+          # When an Init release includes a public example, build its HTTPS pin.
+          RATTLE_SAMPLE_RELEASE: ${{ startsWith(github.event.release.tag_name, 'rattle-init-v') && contains(github.event.release.assets.*.name, 'catalog.json') && github.event.release.tag_name || '' }}
         run: bash ci/verify_wheels.sh "$RUNNER_TEMP/verified-wheels"
 
   # One job per package. PyPI needs a distinct publisher setting for each new

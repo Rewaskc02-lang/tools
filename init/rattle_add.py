@@ -10,7 +10,7 @@ import sys
 import tempfile
 
 from rattle_catalog import parse_catalog, read_json
-from rattle_init import (CORE_VERSION, CORE_SHA256, CORE_URL, LIBRARIES, _build, _module, _name, catalog,
+from rattle_init import (CORE_VERSION, CORE_SHA256, CORE_URL, LIBRARIES, _build, _lock_text, _module, _name, catalog,
                          core_override, label, version_flag)
 
 
@@ -60,8 +60,34 @@ def inspect(root: Path) -> tuple[str, tuple[str, ...], dict[str, str]]:
     return name, selected, files
 
 
-def _update(path: Path, before: str, after: str) -> None:
+def _core_lock(path, name, selected, requested):
+    """Accept only the exact Core snapshot, including an interrupted final write."""
+    try:
+        previous = _read(path)
+    except FileNotFoundError:
+        return None  # Projects generated before 0.3 had no rattle.lock.
+    if _lf(previous) == _lock_text(name, selected):
+        return previous
+    # If the build files were written before an interruption, adding the exact
+    # same selection again safely completes the final lock write.
+    try:
+        old = json.loads(previous)
+        direct = old.get("direct") if isinstance(old, dict) else None
+        if (requested and isinstance(direct, list) and all(k in LIBRARIES for k in direct)
+                and set(direct) | set(requested) == set(selected)
+                and _lf(previous) == _lock_text(name, tuple(sorted(set(direct))))):
+            return previous
+    except (ValueError, TypeError, RecursionError):
+        pass
+    raise ValueError("rattle.lock was customized or no longer matches the project.")
+
+
+def _update(path: Path, before: str | None, after: str) -> None:
     """Stage a full file in the same directory. Preserve permissions and recheck for edits."""
+    if before is None:
+        with path.open("x", encoding="utf-8", newline="\n") as f:
+            f.write(after)
+        return
     mode = _writable(path)
     with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".rattle-add-", delete=False) as f:
         f.write(after.encode("utf-8"))
@@ -125,6 +151,7 @@ def _show_external(path: Path, names: tuple[str, ...], as_json: bool) -> None:
     plan = spec.select(path, names)
     if as_json:
         report.update(module_bazel=plan.module_bazel, deps=plan.deps, imports=plan.imports,
+                      qualified=list(plan.qualified), sha256_checked=spec.url.startswith("./"),
                       direct=list(names), closure=plan.closure)
         print(json.dumps(report))
     else:
@@ -136,6 +163,8 @@ def _show_external(path: Path, names: tuple[str, ...], as_json: bool) -> None:
         if plan.imports:
             print("\n// Example imports for src/lib.rt")
             print("\n".join(plan.imports))
+        for name in plan.qualified:
+            print(f"// Use {name} directly to avoid a name collision.")
 
 
 def main(argv=None) -> int:
@@ -189,6 +218,7 @@ def main(argv=None) -> int:
         return 0
     try:
         name, selected, before = inspect(args.project)
+        before["rattle.lock"] = _core_lock(args.project / "rattle.lock", name, selected, wanted)
         if args.check:
             pinned = _lf(before["MODULE.bazel"]) == _module(name, True)
             if args.json:
@@ -204,27 +234,27 @@ def main(argv=None) -> int:
                 print("No Core targets selected.")
             print("Static configuration only. Use rattle-check for a build.")
             return 0
-        after = {"MODULE.bazel": _module(name, True),
-                 "BUILD.bazel": _build(name, tuple(sorted(set(selected) | set(wanted))))}
+        total = tuple(sorted(set(selected) | set(wanted)))
+        after = {"MODULE.bazel": _module(name, True), "BUILD.bazel": _build(name, total),
+                 "rattle.lock": _lock_text(name, total)}
         for key, original in before.items():
-            if "\r\n" in original:
+            if original and "\r\n" in original:
                 after[key] = after[key].replace("\n", "\r\n")
         if before == after:
             print("All requested Core targets are already configured.")
             return 0
         if not args.dry_run:
             for key in after:
-                if before[key] != after[key]:
+                if before[key] is not None and before[key] != after[key]:
                     _writable(args.project / key)
-        # Pin first. An interruption leaves a valid library with no missing dependency.
-        # A re-run can complete an interrupted second write.
-        for key in ("MODULE.bazel", "BUILD.bazel"):
+        # Pin before selecting new deps. Commit the lock only after the build files.
+        for key in ("MODULE.bazel", "BUILD.bazel", "rattle.lock"):
             if before[key] == after[key]:
                 continue
             if args.dry_run:
                 print("".join(difflib.unified_diff(
-                    _lf(before[key]).splitlines(True), _lf(after[key]).splitlines(True),
-                    fromfile="a/" + key, tofile="b/" + key)), end="")
+                    _lf(before[key] or "").splitlines(True), _lf(after[key]).splitlines(True),
+                    fromfile="a/" + key if before[key] is not None else "/dev/null", tofile="b/" + key)), end="")
             else:
                 _update(args.project / key, before[key], after[key])
                 print(f"Updated {key}")

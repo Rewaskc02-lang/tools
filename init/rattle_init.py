@@ -161,6 +161,34 @@ def _module(name: str, core: bool) -> str:
     return base + ("\n" + core_override() if core else "")
 
 
+def _core_package(libs: tuple[str, ...]) -> dict:
+    reachable = set()
+    pending = list(libs)
+    while pending:
+        lib = pending.pop()
+        if lib not in reachable:
+            reachable.add(lib)
+            pending.extend(LIBRARIES[lib].uses)
+    return {
+        "schema": "rattlestack-core/1", "module": "rattlestack_core", "version": CORE_VERSION,
+        "url": CORE_URL, "sha256": CORE_SHA256, "strip_prefix": f"rattlestack-core-{CORE_VERSION}",
+        "libraries": {
+            lib: {"label": label(lib), "crate": f"stack_{lib}", "uses": list(LIBRARIES[lib].uses)}
+            for lib in sorted(reachable)
+        },
+    }
+
+
+def _lock_text(name: str, libs: tuple[str, ...], package: dict | None = None) -> str:
+    if package is None and libs:
+        package = _core_package(libs)
+    doc = {"schema": "rattle-lock/1", "project": name, "direct": sorted(libs), "package": package}
+    text = json.dumps(doc, sort_keys=True, indent=2) + "\n"
+    if len(text) > 1024 * 1024:
+        raise ValueError("Generated lock exceeds 1 MiB.")
+    return text
+
+
 def _build(name: str, libs: tuple[str, ...]) -> str:
     return _build_labels(name, tuple(label(lib) for lib in libs))
 
@@ -270,6 +298,10 @@ run the build again. A successful build should exit with status 0."""
 
 ## Check the library
 
+Commit `rattle.lock` with this project. After a successful build, commit
+`MODULE.bazel.lock` too. Run `rattle-lock --check` for a local dependency
+check or `rattle-check --locked` to enforce both files during the build.
+
 Use x86-64 Linux with AVX2, GCC, Bazel 9.3.1 and a built Rattle toolchain.
 Set `RATTLE_HOME` to the absolute directory containing `rattle/MODULE.bazel`
 and `rattle/build/rattle`. Run this command from the project root.
@@ -292,6 +324,7 @@ def _files(name: str, command: str, vscode: bool, libs: tuple[str, ...] = ()) ->
     files = {
         "MODULE.bazel": _module(name, bool(libs)),
         "BUILD.bazel": _build(name, libs),
+        "rattle.lock": _lock_text(name, libs),
         "src/lib.rt": _starter(libs),
         "proofs/Lib.antt": _PROOFS,
         ".gitignore": "bazel-*\n",
@@ -304,12 +337,16 @@ def _files(name: str, command: str, vscode: bool, libs: tuple[str, ...] = ()) ->
 
 def _external_files(name, command, vscode, spec, path, libraries):
     """Create a fresh project only. No expressions or source come from the catalog."""
-    plan = spec.select(path, libraries)
+    plan = spec.select(path, libraries, vendor=True)
     if name == spec.module or any(name == spec.libraries[k].crate for k in plan.closure):
         raise ValueError(f"Project name {name!r} conflicts with a selected module or crate.")
     files = _files(name, command, vscode)
     files["MODULE.bazel"] += "\n" + plan.module_bazel
     files["BUILD.bazel"] = _build_labels(name, plan.deps)
+    files["rattle.lock"] = _lock_text(name, libraries, spec.snapshot(libraries, plan.sources))
+    if plan.sources is not None:
+        files[".gitattributes"] = "vendor/** -text\n"
+        files.update({f"{spec.vendor_path}/{key}": body for key, body in plan.sources.items()})
     lines = [
         f"## Using {spec.module} {spec.version}",
         "",
@@ -320,20 +357,24 @@ def _external_files(name, command, vscode, spec, path, libraries):
     ]
     if plan.imports:
         lines.extend(["", "Example imports for `src/lib.rt`", "", "```rust", *plan.imports, "```"])
-    if spec.url.startswith("./"):
-        lines.extend(["", "The local ZIP pin references an absolute path on this machine.",
-                      "Keep the archive in place. Use an HTTPS pin for a shared project."])
+    if plan.qualified:
+        lines.extend(["", "Call these symbols by their qualified names to avoid collisions."])
+        lines.extend(f"- `{name}`" for name in plan.qualified)
+    if spec.local:
+        lines.extend(["", f"Commit the verified sources under `{spec.vendor_path}/` with `rattle.lock`.",
+                      "Use `rattle-lock --check` to detect changed, missing or extra files."])
     files["README.md"] += "\n" + "\n".join(lines) + "\n"
     return files
 
 
-def _write(root: Path, files: dict[str, str]) -> None:
-    # Every directory and file must be new, even if another process races us.
-    for parent in sorted({Path(path).parent for path in files} - {Path(".")}):
+def _write(root: Path, files: dict[str, str | bytes]) -> None:
+    # Create every parent exactly once. Nothing inside the new root may already exist.
+    parents = {p for name in files for p in Path(name).parents if p != Path(".")}
+    for parent in sorted(parents):
         (root / parent).mkdir()
     for path, contents in files.items():
-        with (root / path).open("x", encoding="utf-8", newline="\n") as stream:
-            stream.write(contents)
+        with (root / path).open("xb") as stream:
+            stream.write(contents if isinstance(contents, bytes) else contents.encode("utf-8"))
 
 
 def main(argv: list[str] | None = None) -> int:

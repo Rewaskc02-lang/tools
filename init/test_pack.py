@@ -13,6 +13,7 @@ from unittest.mock import patch
 from zipfile import ZIP_STORED, ZipFile
 
 import rattle_pack as pack
+import rattle_vendor
 from rattle_catalog import parse_catalog
 from rattle_init import __version__
 
@@ -154,7 +155,7 @@ class PackTests(unittest.TestCase):
 
     def test_failure_leaves_no_output(self):
         for limit in ("MEMBER_LIMIT", "SOURCE_LIMIT", "CATALOG_LIMIT"):
-            with patch.object(pack, limit, 10):
+            with patch.object(rattle_vendor if limit == "MEMBER_LIMIT" else pack, limit, 10):
                 self.invoke(error=True)
         self.doc["files"].append("missing.rt")
         self.invoke(error=True)

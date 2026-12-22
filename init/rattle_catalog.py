@@ -2,19 +2,22 @@
 
 from contextlib import contextmanager
 from dataclasses import dataclass
-from hashlib import file_digest
+from hashlib import file_digest, sha256
 import json
 import os
 from pathlib import Path
 import re
 import stat
 from urllib.parse import urlsplit
+from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
+import zlib
 
 from rattle_init import _RESERVED
 
 
 _SCHEMA = "rattle-catalog/1"
 _DIGEST = re.compile(r"[0-9a-f]{64}")
+_MODULE = re.compile(r"[a-z](?:[a-z0-9_.-]*[a-z0-9])?")
 _NAME = re.compile(r"[a-z](?:[a-z0-9_]*[a-z0-9])?")
 _VERSION = re.compile(r"(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}")
 _COMPONENT = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.+-]*")
@@ -27,7 +30,7 @@ def _regular(path: Path, limit: int):
     """Open the explicit input only. Check type and size before reading."""
     info = path.lstat()
     if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > limit:
-        raise ValueError(f"Expected an unlinked regular file up to {limit} bytes at {path}.")
+        raise ValueError(f"Expected a regular file with one link up to {limit} bytes at {path}.")
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     with os.fdopen(os.open(path, flags | getattr(os, "O_BINARY", 0)), "rb") as stream:
         opened = os.fstat(stream.fileno())
@@ -81,7 +84,8 @@ def _fields(obj, required, optional, context):
 
 
 def _name(value, kind):
-    if not isinstance(value, str) or len(value) > 64 or not _NAME.fullmatch(value):
+    pattern = _MODULE if kind == "module" else _NAME
+    if not isinstance(value, str) or len(value) > 64 or not pattern.fullmatch(value):
         raise ValueError(f"Invalid {kind} name {value!r}.")
     return value
 
@@ -115,6 +119,50 @@ def _source(url, version):
         raise ValueError("The URL path must include the declared version.")
 
 
+def _check_zip(stream, prefix: str, files: dict[str, str] | None) -> dict[str, bytes]:
+    """Read a bounded ZIP into memory. Never call extract or follow a member path."""
+    from rattle_vendor import source_layout, source_name
+    members = {}
+    seen = set()
+    module_found = False
+    total = 0
+    try:
+        with ZipFile(stream) as source:
+            for entry in source.infolist():
+                name = entry.orig_filename
+                if entry.is_dir():
+                    name = name[:-1]
+                if name == prefix and entry.is_dir():
+                    continue
+                if not name.startswith(prefix + "/"):
+                    raise ValueError("A ZIP member is outside the declared strip prefix.")
+                name = safe_member(name[len(prefix) + 1:])
+                kind = stat.S_IFMT(entry.external_attr >> 16)
+                if entry.is_dir() and kind in (0, stat.S_IFDIR):
+                    continue
+                if kind not in (0, stat.S_IFREG) or entry.flag_bits & 1:
+                    raise ValueError(f"Expected an ordinary, unencrypted file at {name!r}.")
+                if entry.compress_type not in (ZIP_STORED, ZIP_DEFLATED):
+                    raise ValueError("Source ZIP needs stored or deflated entries.")
+                if name.lower() in seen:
+                    raise ValueError(f"Ambiguous ZIP entry {name!r}.")
+                seen.add(name.lower())
+                module_found |= name == "MODULE.bazel"
+                total += entry.file_size
+                if len(seen) > 1024 or entry.file_size > 4 * 1024**2 or total > 32 * 1024**2:
+                    raise ValueError("Source ZIP exceeds the file count or size limit.")
+                source_name(name)
+                members[name] = source.read(entry)
+                if files is not None and files.get(name) != sha256(members[name]).hexdigest():
+                    raise ValueError(f"Unexpected or changed ZIP member {name!r}.")
+    except (BadZipFile, RuntimeError, EOFError, zlib.error) as exc:
+        raise ValueError("Could not read the local source ZIP.") from exc
+    if not module_found or (files is not None and len(files) != len(seen)):
+        raise ValueError("Missing MODULE.bazel or catalog members from the local ZIP.")
+    source_layout(members)
+    return members
+
+
 @dataclass(frozen=True)
 class Export:
     label: str
@@ -132,7 +180,9 @@ class Selection:
     module_bazel: str
     deps: tuple[str, ...]
     imports: tuple[str, ...]
+    qualified: tuple[str, ...]
     closure: tuple[str, ...]
+    sources: dict[str, bytes] | None
 
 
 @dataclass(frozen=True)
@@ -143,6 +193,7 @@ class Catalog:
     sha256: str
     strip_prefix: str
     libraries: dict[str, Export]
+    files: dict[str, str] | None
 
     def closure(self, names):
         seen, pending = set(), list(names)
@@ -155,6 +206,52 @@ class Catalog:
                 pending.extend(self.libraries[name].uses)
         return sorted(seen)
 
+    @property
+    def local(self) -> bool:
+        return self.url.startswith("./")
+
+    @property
+    def vendor_path(self) -> str:
+        return f"vendor/{self.module}-{self.version}"
+
+    def snapshot(self, direct, members=None) -> dict:
+        """Lock the selected dependency graph, without machine-specific paths."""
+        exports = {}
+        for name in self.closure(direct):
+            lib = self.libraries[name]
+            row = {"label": lib.label, "crate": lib.crate, "uses": list(lib.uses)}
+            if lib.symbol:
+                row["symbol"] = lib.symbol
+            exports[name] = row
+        doc = {
+            "schema": "rattlestack-core/1" if self.module == "rattlestack_core" else _SCHEMA,
+            "module": self.module, "version": self.version, "url": self.url,
+            "sha256": self.sha256, "strip_prefix": self.strip_prefix, "libraries": exports,
+        }
+        if self.local:
+            doc["files"] = ({name: sha256(data).hexdigest() for name, data in members.items()}
+                            if members is not None else self.files)
+        return doc
+
+    def vendor_override(self) -> str:
+        return f'''bazel_dep(name = "{self.module}", version = "{self.version}")
+local_path_override(
+    module_name = "{self.module}",
+    path = "{self.vendor_path}",
+)
+'''
+
+    def local_sources(self, path: Path) -> dict[str, bytes]:
+        """Return precisely the bytes that were checked, never a second path read."""
+        if not self.local:
+            raise ValueError("Expected an adjacent ZIP.")
+        archive = path.parent / self.url[2:]
+        with _regular(archive, 64 * 1024 * 1024) as stream:
+            if file_digest(stream, "sha256").hexdigest() != self.sha256:
+                raise ValueError("The adjacent ZIP does not match the catalog SHA-256.")
+            stream.seek(0)
+            return _check_zip(stream, self.strip_prefix, self.files)
+
     def listing(self) -> str:
         lines = [f"{self.module} {self.version}"]
         for key, lib in self.libraries.items():
@@ -162,25 +259,24 @@ class Catalog:
             lines.append(f"  {key:<12} {lib.label}{extra}")
         return "\n".join(lines)
 
-    def select(self, path: Path, names) -> Selection:
+    def select(self, path: Path, names, *, vendor=False) -> Selection:
         names = sorted(set(names))
         closure = tuple(self.closure(names))
         direct = [self.libraries[name] for name in names]
         symbols = [lib.symbol for lib in direct if lib.symbol]
-        if len(symbols) != len(set(symbols)):
-            raise ValueError("Ambiguous imports. Inspect the targets individually and qualify the calls.")
-        return Selection(self.override(path), tuple(lib.label for lib in direct),
-                         tuple(lib.example for lib in direct if lib.example), closure)
+        reserved = {"identity", *(lib.crate for lib in direct)}
+        conflicts = reserved | {symbol for symbol in symbols if symbols.count(symbol) > 1}
+        imports = tuple(lib.example for lib in direct if lib.symbol and lib.symbol not in conflicts)
+        qualified = tuple(f"{lib.crate}::{lib.symbol}" for lib in direct if lib.symbol in conflicts)
+        sources = self.local_sources(path) if self.local and vendor else None
+        module = self.vendor_override() if sources is not None else self.override(path)
+        return Selection(module, tuple(lib.label for lib in direct), imports, qualified, closure, sources)
 
     def override(self, path: Path) -> str:
         url = self.url
-        if url.startswith("./"):
-            archive = path.parent / url[2:]
-            with _regular(archive, 64 * 1024 * 1024) as stream:
-                actual = file_digest(stream, "sha256").hexdigest()
-            if actual != self.sha256:
-                raise ValueError("The adjacent ZIP does not match the catalog SHA-256.")
-            url = archive.resolve(strict=True).as_uri()
+        if self.local:
+            self.local_sources(path)
+            url = (path.parent / url[2:]).resolve(strict=True).as_uri()
         return f'''bazel_dep(name = "{self.module}", version = "{self.version}")
 archive_override(
     module_name = "{self.module}",
@@ -201,7 +297,7 @@ def _exports(raw, module):
         _fields(item, {"label", "crate", "uses"}, {"symbol"}, key)
         crate = _name(item["crate"], "crate")
         if (crate in crates or (crate in raw and crate != key)
-                or crate in {"all", "core", "std", "self", "crate", "super", "rattle"}):
+                or (crate in _RESERVED and not crate.startswith("stack_"))):
             raise ValueError(f"Ambiguous or reserved crate name {crate!r}.")
         crates.add(crate)
         label = item["label"]
@@ -264,4 +360,4 @@ def parse_catalog(data: dict) -> Catalog:
             raise ValueError(f"Duplicate portable file path {name!r}.")
         seen.add(folded)
         _sha(sha, name)
-    return Catalog(module, version, data["url"], data["sha256"], prefix, libraries)
+    return Catalog(module, version, data["url"], data["sha256"], prefix, libraries, data.get("files"))

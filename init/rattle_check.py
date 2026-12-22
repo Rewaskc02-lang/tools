@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 
@@ -56,7 +57,30 @@ def _target(explicit: str | None) -> str:
     return f"//:{name}"
 
 
-def _command(target: str, dry_run: bool) -> list[str]:
+def _check_locks(locked: bool) -> None:
+    if not locked:
+        # Only absence opts out. A dangling symlink must still reach validation.
+        try:
+            Path("rattle.lock").lstat()
+        except FileNotFoundError:
+            return
+
+    try:
+        from rattle_lock import check_project
+    except ImportError as exc:
+        raise ValueError(f"Cannot load the rattle.lock validator. Check your rattle-init installation. {exc}") from exc
+
+    check_project(Path("."))
+    if locked:
+        try:
+            info = Path("MODULE.bazel.lock").lstat()
+        except FileNotFoundError as exc:
+            raise ValueError("Missing MODULE.bazel.lock. Run rattle-check without --locked first.") from exc
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise ValueError("Expected a regular MODULE.bazel.lock with no symbolic or hard links.")
+
+
+def _command(target: str, dry_run: bool, locked: bool = False) -> list[str]:
     home = os.environ.get("RATTLE_HOME")
     module = Path(home or "$RATTLE_HOME") / "rattle"
     if not dry_run:
@@ -71,6 +95,8 @@ def _command(target: str, dry_run: bool) -> list[str]:
             raise ValueError("Cannot find bazel on PATH. Install Bazel or Bazelisk as bazel.")
     args = _build_args(target.split(":")[1], str(module) if home else "$RATTLE_HOME/rattle")
     args[-1] = target
+    if locked:
+        args.insert(-1, "--lockfile_mode=error")
     return ["bazel", *args]
 
 
@@ -129,6 +155,8 @@ def main(argv: list[str] | None = None) -> int:
     cli = _CLI(prog="rattle-check", allow_abbrev=False, description=__doc__)
     version_flag(cli)
     cli.add_argument("--target", action="append", help="one exact local Bazel label, e.g. //packets:wire")
+    cli.add_argument("--locked", action="store_true",
+                     help="check rattle.lock and require Bazel to use the existing MODULE.bazel.lock")
     cli.add_argument("--dry-run", action="store_true", help="preview the command without running Bazel")
     cli.add_argument("--json", action="store_true", help="write a JSON summary to stdout and the build log to stderr")
     argv = sys.argv[1:] if argv is None else argv
@@ -140,7 +168,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.target and len(args.target) > 1:
             raise ValueError("Specify --target only once.")
         target = report["target"] = _target(args.target[0] if args.target else None)
-        command = report["command"] = _command(target, args.dry_run)
+        _check_locks(args.locked)
+        command = report["command"] = _command(target, args.dry_run, args.locked)
         if args.dry_run:
             report.update(status="dry_run", exit_code=0)
         else:

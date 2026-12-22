@@ -1,0 +1,143 @@
+"""Check a locked, source-only Rattle module without evaluating its build files."""
+
+from collections.abc import Iterable
+from contextlib import ExitStack, contextmanager
+from hashlib import sha256
+import os
+from pathlib import Path, PurePosixPath
+import re
+import stat
+
+
+MEMBER_LIMIT = 4 * 1024 * 1024
+SOURCE_LIMIT = 32 * 1024 * 1024
+
+
+def source_name(name: str) -> str:
+    """Check a portable relative path and the packer's source allowlist."""
+    from rattle_catalog import safe_member
+
+    path = PurePosixPath(safe_member(name))
+    if (path.name not in {"MODULE.bazel", "BUILD.bazel", "LICENSE", "NOTICE"}
+            and path.suffix not in {".rt", ".antt"}):
+        raise ValueError(f"Unsupported source file {name!r}.")
+    return name
+
+
+def source_layout(names: Iterable[str]) -> set[str]:
+    """Reject ambiguous trees before materializing them. Return the expected directories."""
+    files = set()
+    folders = {}
+    for index, name in enumerate(names):
+        if index >= 1024:
+            raise ValueError("A source module can contain at most 1024 files.")
+        key = source_name(name).lower()
+        if key in files or key in folders:
+            raise ValueError(f"Duplicate or conflicting source path {name!r}.")
+        files.add(key)
+        # Two distinct spellings of a parent alias each other on a case-insensitive disk.
+        parent = name
+        while "/" in parent:
+            parent = parent.rsplit("/", 1)[0]
+            key = parent.lower()
+            if key in files or folders.setdefault(key, parent) != parent:
+                raise ValueError(f"Conflicting source directory {parent!r}.")
+    return set(folders.values())
+
+
+@contextmanager
+def _directory(name, parent=None):
+    """On POSIX, pin each directory by its descriptor and never follow links."""
+    if os.name == "posix":
+        fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+        try:
+            yield fd
+        finally:
+            os.close(fd)
+    else:
+        path = Path(name) if parent is None else parent / name
+        info = path.lstat()
+        if (not stat.S_ISDIR(info.st_mode)
+                or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            raise ValueError(f"Expected an ordinary directory at {path}.")
+        yield path
+
+
+def _read(parent, name: str) -> bytes:
+    target = name.rsplit("/", 1)[-1]
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0)
+    if os.name == "posix":
+        flags |= os.O_NOFOLLOW | os.O_NONBLOCK
+    else:
+        target = parent / target
+        parent = None
+    before = os.stat(target, dir_fd=parent, follow_symlinks=False)
+    if (not stat.S_ISREG(before.st_mode) or before.st_nlink != 1
+            or getattr(before, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+        raise ValueError(f"Expected a regular file with one link at {name!r}.")
+    if before.st_size > MEMBER_LIMIT:
+        raise ValueError(f"Source {name!r} exceeds 4 MiB.")
+    with os.fdopen(os.open(target, flags, dir_fd=parent), "rb") as source:
+        opened = os.fstat(source.fileno())
+        if not os.path.samestat(before, opened) or opened.st_nlink != 1:
+            raise ValueError(f"Source changed while opening {name!r}.")
+        data = source.read(MEMBER_LIMIT + 1)
+    if len(data) > MEMBER_LIMIT:
+        raise ValueError(f"Source {name!r} exceeds 4 MiB.")
+    return data
+
+
+def read_member(root: Path, name: str) -> bytes:
+    """Read one allowed source through a chain of ordinary directories."""
+    parts = source_name(name).split("/")
+    with ExitStack() as handles:
+        parent = handles.enter_context(_directory(root))
+        for part in parts[:-1]:
+            parent = handles.enter_context(_directory(part, parent))
+        return _read(parent, name)
+
+
+def verify_vendor(root: Path, module: str, version: str, files: dict[str, str]) -> None:
+    """Require the exact locked tree at vendor/MODULE-VERSION beneath a project."""
+    from rattle_catalog import safe_member
+
+    if "/" in safe_member(module) or "/" in safe_member(version):
+        raise ValueError("Module and version must each be a single path component.")
+    folder = safe_member(f"{module}-{version}")
+    if not isinstance(files, dict) or not files:
+        raise ValueError(f"Missing the file digests for {folder}.")
+    directories = source_layout(files)
+    for name, digest in files.items():
+        if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise ValueError(f"Invalid SHA-256 for {folder}/{name}.")
+
+    remaining = set(files)
+    total = 0
+
+    def visit(directory, prefix):
+        nonlocal total
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                name = prefix + entry.name
+                if name in directories:
+                    with _directory(entry.name, directory) as child:
+                        visit(child, name + "/")
+                elif name in remaining:
+                    data = _read(directory, name)
+                    total += len(data)
+                    if total > SOURCE_LIMIT:
+                        raise ValueError(f"Vendored sources for {folder} exceed 32 MiB.")
+                    if sha256(data).hexdigest() != files[name]:
+                        raise ValueError(f"Changed vendored file {folder}/{name}.")
+                    remaining.remove(name)
+                else:
+                    raise ValueError(f"Unexpected vendored path {folder}/{name}.")
+
+    try:
+        with _directory(root) as project, _directory("vendor", project) as vendor:
+            with _directory(folder, vendor) as module_dir:
+                visit(module_dir, "")
+    except OSError as exc:
+        raise ValueError(f"Cannot verify vendor/{folder}: {exc}") from exc
+    if remaining:
+        raise ValueError(f"Missing vendored file {folder}/{min(remaining)}.")

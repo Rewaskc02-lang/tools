@@ -1,21 +1,19 @@
 """Build a local, reproducible source ZIP and catalog from a Rattle package manifest."""
 
 import argparse
-from contextlib import ExitStack
 from hashlib import sha256
-from io import BytesIO
+from io import BytesIO, StringIO
 import json
-import os
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 import stat
+import tokenize
 from zipfile import ZIP_STORED, ZipFile, ZipInfo
 
-from rattle_catalog import parse_catalog, read_json, safe_member
+from rattle_catalog import parse_catalog, read_json
 from rattle_init import version_flag
+from rattle_vendor import SOURCE_LIMIT, read_member as _read_member, source_layout
 
 
-MEMBER_LIMIT = 4 * 1024 * 1024
-SOURCE_LIMIT = 32 * 1024 * 1024
 CATALOG_LIMIT = 1024 * 1024
 
 
@@ -26,13 +24,7 @@ def _plan(manifest: dict, url: str | None) -> dict:
     names = manifest["files"]
     if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
         raise ValueError("files must be a list of relative file paths.")
-    if len(set(names)) != len(names):
-        raise ValueError("Duplicate file paths are not allowed.")
-    for name in names:
-        path = PurePosixPath(safe_member(name))
-        if (path.name not in {"MODULE.bazel", "BUILD.bazel", "LICENSE", "NOTICE"}
-                and path.suffix not in {".rt", ".antt"}):
-            raise ValueError(f"Unsupported source file {name!r}. See rattle-pack --help.")
+    source_layout(names)
 
     prefix = f'{manifest["module"]}-{manifest["version"]}'
     filename = prefix + ".zip"
@@ -61,34 +53,43 @@ def _plan(manifest: dict, url: str | None) -> dict:
     return catalog
 
 
-def _read_member(root: Path, name: str) -> bytes:
-    # Open each directory relative to its verified parent. A symlink swap
-    # between a path check and the open must not redirect a POSIX read.
-    with ExitStack() as handles:
-        parent = None
-        flags = os.O_RDONLY | getattr(os, "O_BINARY", 0)
-        target = root / name
-        if os.name == "posix":
-            parts = name.split("/")
-            for part in (root, *parts[:-1]):
-                parent = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
-                handles.callback(os.close, parent)
-            target = parts[-1]
-            flags |= os.O_NOFOLLOW | os.O_NONBLOCK
-        elif target.resolve(strict=True) != target:
-            raise ValueError(f"Linked input {name!r} is not allowed.")
-        before = os.stat(target, dir_fd=parent, follow_symlinks=False)
-        if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
-            raise ValueError(f"Expected an unlinked regular file at {name!r}.")
-        if before.st_size > MEMBER_LIMIT:
-            raise ValueError(f"Source {name!r} exceeds 4 MiB.")
-        with os.fdopen(os.open(target, flags, dir_fd=parent), "rb") as source:
-            if not os.path.samestat(before, os.fstat(source.fileno())):
-                raise ValueError(f"Source changed while opening {name!r}.")
-            data = source.read(MEMBER_LIMIT + 1)
-        if len(data) > MEMBER_LIMIT:
-            raise ValueError(f"Source {name!r} exceeds 4 MiB.")
-        return data
+def _check_module(contents: bytes, catalog: dict) -> None:
+    """Read literal identity fields in a conventional module() declaration only."""
+    # Starlark's ordinary keyword-argument declarations use Python token syntax.
+    # Never import, evaluate or run MODULE.bazel, even on the author side.
+    tokens = tokenize.generate_tokens(StringIO(contents.decode("utf-8")).readline)
+    stream = (t.string for t in tokens if t.type not in (
+        tokenize.COMMENT, tokenize.NL, tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT
+    ))
+    try:
+        first = next(stream)
+        if first != "module" or next(stream) != "(":
+            raise ValueError("Start MODULE.bazel with module(name = ..., version = ...).")
+        fields = {}
+        depth, arg = 1, []
+        for token in stream:
+            if token in ("(", "[", "{"):
+                depth += 1
+            elif token in (")", "]", "}"):
+                depth -= 1
+            if depth == 0 or (depth == 1 and token == ","):
+                if arg and arg[0] in ("name", "version"):
+                    if len(arg) != 3 or arg[1] != "=" or arg[0] in fields:
+                        raise ValueError("Use literal module name and version fields in MODULE.bazel.")
+                    fields[arg[0]] = arg[2]
+                if depth == 0:
+                    break
+                arg = []
+            else:
+                arg.append(token)
+        if depth != 0:
+            raise ValueError("Unterminated module declaration in MODULE.bazel.")
+    except (tokenize.TokenError, StopIteration, IndentationError) as exc:
+        raise ValueError("Cannot read the module declaration in MODULE.bazel.") from exc
+    for key in ("name", "version"):
+        expected = catalog["module" if key == "name" else key]
+        if fields.get(key) not in {f'"{expected}"', f"'{expected}'"}:
+            raise ValueError(f"Expected literal {key} = {expected!r} in MODULE.bazel.")
 
 
 def _build(manifest: Path, url: str | None) -> tuple[str, bytes, bytes]:
@@ -100,6 +101,8 @@ def _build(manifest: Path, url: str | None) -> tuple[str, bytes, bytes]:
     with ZipFile(output, "w", compression=ZIP_STORED) as archive:
         for name in catalog["files"]:
             data = _read_member(root, name)
+            if name == "MODULE.bazel":
+                _check_module(data, catalog)
             total += len(data)
             if total > SOURCE_LIMIT:
                 raise ValueError("The listed source files exceed 32 MiB in total.")
@@ -142,7 +145,12 @@ def main(argv: list[str] | None = None) -> int:
                     stream.write(contents)
     except (OSError, ValueError) as exc:
         cli.error(str(exc))
-    print("Would create" if args.dry_run else "Created", args.out / filename, "and", args.out / "catalog.json")
+    action = "Would create" if args.dry_run else "Created"
+    message = f"{action} {args.out / filename} and {args.out / 'catalog.json'}"
+    try:
+        print(message)
+    except UnicodeEncodeError:
+        print(message.encode("ascii", "backslashreplace").decode("ascii"))
     print("SHA-256", sha256(payload).hexdigest())
     return 0
 

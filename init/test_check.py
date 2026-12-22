@@ -6,10 +6,12 @@ import json
 import os
 from pathlib import Path
 import shlex
+import stat
 import subprocess
 import sys
+from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import rattle_check
 from rattle_init import _build_args
@@ -38,11 +40,23 @@ rattle_library(
         self.enterContext(patch.object(Path, "is_file", autospec=True, side_effect=self.files.__contains__))
         self.enterContext(patch.object(Path, "read_text", autospec=True,
                                        side_effect=lambda path, **kw: self.files[path]))
-        self.enterContext(patch.dict(sys.modules, {"rattle_goals": None}))
+        # Isolate both lock files from whichever checkout runs the tests.
+        self.locks = {}
+        self.enterContext(patch.object(Path, "lstat", autospec=True, side_effect=self.lock_stat))
+        self.check_project = Mock()
+        self.enterContext(patch.dict(sys.modules, {
+            "rattle_goals": None,
+            "rattle_lock": SimpleNamespace(check_project=self.check_project),
+        }))
         self.access = self.enterContext(patch("os.access", return_value=True))
         self.which = self.enterContext(patch("shutil.which", return_value="/tools/bazel"))
         self.bazel = self.enterContext(patch("subprocess.Popen"))
         self.proc = self.bazel.return_value.__enter__.return_value
+
+    def lock_stat(self, path):
+        if path not in self.locks:
+            raise FileNotFoundError(str(path))
+        return self.locks[path]
 
     def invoke(self, *args, log=b"", code=0, expect=None):
         self.proc.stdout = io.BytesIO(log)
@@ -77,6 +91,81 @@ rattle_library(
         command = ["bazel", *_build_args("demo", str(self.module))]
         self.assertEqual(report["command"], command)
         self.bazel.assert_called_once_with(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.check_project.assert_not_called()
+
+    def test_locked_checks_project_before_bazel_lock_and_tools(self):
+        for error in (FileNotFoundError("missing rattle.lock"), ValueError("stale rattle.lock")):
+            self.check_project.side_effect = error
+            for options in ([], ["--dry-run"]):
+                with self.subTest(error=error, options=options):
+                    report, err = self.invoke("--locked", "--json", *options, expect=2)
+                    self.assertEqual(err, "")
+                    self.assertEqual(report["status"], "setup_error")
+                    self.assertEqual(report["error"], str(error))
+                    self.assertIsNone(report["bazel_exit_code"])
+                    self.check_project.assert_called_with(Path("."))
+        self.which.assert_not_called()
+        self.bazel.assert_not_called()
+
+    def test_incomplete_install_only_blocks_projects_requiring_validation(self):
+        with patch.dict(sys.modules, {"rattle_lock": None}):
+            report, _ = self.invoke("--locked", "--json", expect=2)
+            self.assertEqual(report["status"], "setup_error")
+            self.assertIn("rattle.lock", report["error"])
+            self.bazel.assert_not_called()
+            preview, _ = self.invoke("--dry-run", "--json")
+            self.assertEqual(preview["status"], "dry_run")
+
+    def test_locked_requires_existing_unlinked_regular_bazel_lock(self):
+        self.locks[Path("rattle.lock")] = SimpleNamespace(st_mode=stat.S_IFREG, st_nlink=1)
+        for mode, links in ((None, 0), (stat.S_IFLNK, 1), (stat.S_IFDIR, 1), (stat.S_IFREG, 2)):
+            if mode is not None:
+                self.locks[Path("MODULE.bazel.lock")] = SimpleNamespace(st_mode=mode, st_nlink=links)
+            for options in ([], ["--dry-run"]):
+                with self.subTest(mode=mode, links=links, options=options):
+                    report, _ = self.invoke("--locked", "--json", *options, expect=2)
+                    self.assertEqual(report["status"], "setup_error")
+                    self.assertIn("MODULE.bazel.lock", report["error"])
+                    self.assertIsNone(report["bazel_exit_code"])
+        self.which.assert_not_called()
+        self.bazel.assert_not_called()
+
+    def test_locked_preview_matches_build_and_preserves_bazel_failure(self):
+        for name in ("rattle.lock", "MODULE.bazel.lock"):
+            self.locks[Path(name)] = SimpleNamespace(st_mode=stat.S_IFREG, st_nlink=1)
+        options = ["--locked", "--target", "//wire:consumer", "--json"]
+        plan, _ = self.invoke(*options, "--dry-run")
+        self.assertEqual(plan["status"], "dry_run")
+        self.assertEqual(plan["command"][-2:], ["--lockfile_mode=error", "//wire:consumer"])
+        self.check_project.assert_called_once_with(Path("."))
+        self.which.assert_not_called()
+        self.bazel.assert_not_called()
+
+        log = b"ERROR: Bazel dependency lock is out of date\n"
+        report, err = self.invoke(*options, log=log, code=48)
+        self.assertEqual(self.check_project.call_count, 2)
+        self.assertEqual(report["command"], plan["command"])
+        self.bazel.assert_called_once_with(plan["command"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.assertEqual(report["status"], "failed")
+        self.assertEqual(report["bazel_exit_code"], 48)
+        self.assertEqual(err, log.decode())
+
+    def test_first_build_checks_project_without_forcing_bazel_lock(self):
+        self.locks[Path("rattle.lock")] = SimpleNamespace(st_mode=stat.S_IFREG, st_nlink=1)
+        report, _ = self.invoke("--json")
+        self.check_project.assert_called_once_with(Path("."))
+        self.assertEqual(report["command"], ["bazel", *_build_args("demo", str(self.module))])
+
+    def test_ordinary_build_cannot_bypass_changed_vendor_or_dangling_lock(self):
+        for mode, error in ((stat.S_IFREG, "vendored file changed"), (stat.S_IFLNK, "linked rattle.lock")):
+            with self.subTest(error=error):
+                self.locks[Path("rattle.lock")] = SimpleNamespace(st_mode=mode, st_nlink=1)
+                self.check_project.side_effect = ValueError(error)
+                report, _ = self.invoke("--json", expect=2)
+                self.assertEqual(report["status"], "setup_error")
+                self.assertEqual(report["error"], error)
+                self.assertIsNone(report["bazel_exit_code"])
+        self.bazel.assert_not_called()
 
     def test_dry_run_accepts_generated_library_with_core_dependencies(self):
         self.files[Path("MODULE.bazel")] += 'bazel_dep(name = "rattlestack_core")\n'

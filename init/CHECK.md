@@ -55,6 +55,35 @@ underscores, dots, plus signs and hyphens. Each component starts with a
 letter, digit or underscore. Repository aliases and patterns such as
 `//...`, `:all` and `:*` are excluded. Bazel checks that the label exists.
 
+## Check locked dependencies
+
+In a generated project, `rattle.lock` records the RattleStack dependency
+configuration. When this file is present, even an ordinary `rattle-check`
+validates the configuration and any vendored files it records before
+running Bazel. A stale lock or a dangling link stops the build. Projects
+without `rattle.lock` keep the usual build behavior.
+
+For a new project with a valid `rattle.lock`, run `rattle-check` once so
+Bazel can create its own `MODULE.bazel.lock`. Review both lock files before
+using these commands in CI.
+
+```sh
+rattle-check --locked --dry-run
+rattle-check --locked --json
+```
+
+Both commands require a valid RattleStack configuration and an existing
+regular `MODULE.bazel.lock` with no symbolic or hard links. The preview
+performs these local checks and prints the command. Only the build asks
+Bazel to check dependency resolution against its lock using
+[`--lockfile_mode=error`](https://bazel.build/external/lockfile).
+Locked mode never creates a missing lock file. Bazel can still fetch
+dependencies, so a locked build can need network access.
+
+Local lock failures return status 2 with `status` set to `setup_error`
+and `bazel_exit_code` set to null in JSON. Once Bazel starts, its exit
+code and log remain available even if dependency resolution fails.
+
 ## Capture a build in CI
 
 ```sh
@@ -72,7 +101,7 @@ The `rattle-check/1` object includes the following fields.
 
 | Field | Meaning |
 | --- | --- |
-| `status` | `passed` or `failed` for a finished build, `dry_run` for a preview, `setup_error` for bad arguments, missing tools or launch errors |
+| `status` | `passed` or `failed` for a finished build, `dry_run` for a preview, `setup_error` for bad arguments, local lock errors, missing tools or launch errors |
 | `target`, `command` | Selected label and the argument list. An unresolved target is null and an unavailable command is an empty list. |
 | `exit_code` | Process exit status. A preview returns 0. Setup errors return 2. A child killed by a signal returns 128 plus the signal number. |
 | `bazel_exit_code` | Original child return code, negative for a signal or null when no build ran |
