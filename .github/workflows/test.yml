@@ -66,7 +66,8 @@ jobs:
       matrix:
         include:
           - {os: ubuntu-24.04, python: '3.11'}
-          - {os: macos-15, python: '3.13'}
+          # Exercise the same universal wheel on Intel while the arm64 host pool is capacity-limited.
+          - {os: macos-15-intel, python: '3.13'}
           - {os: windows-2025, python: '3.14'}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 8
