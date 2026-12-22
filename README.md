@@ -10,9 +10,17 @@ Start a [Rattle](https://github.com/anthropics/rattle) library, review a contrac
 | --- | --- | --- |
 | Start a library with a proof and build target | [Rattle Init](init/) | `rattle-init packets --vscode` |
 | Compare what two library versions promise | [Rattle Contracts](contracts/) | `rattle-contracts diff before.rt after.rt` |
-| See contract changes on each pull request | [GitHub Action](contracts/README.md#show-contract-changes-on-pull-requests) | `uses: rattle-stack/tools@main` |
+| See contract changes on each pull request | [GitHub Action](contracts/README.md#show-contract-changes-on-pull-requests) | `uses: rattle-stack/tools@2026.12.22` |
 | Read compiler failures and spot new ones | [Rattle Goals](goals/) | `rattle-goals --baseline old.log new.log` |
 | Edit Rattle and AnTT in VS Code | [Rattle and AnTT](vscode/) | Type `rtfn` in a `.rt` file or `atproofs` in a `.antt` file |
+
+## Install
+
+```sh
+pip install rattle-contracts rattle-goals rattle-init
+```
+
+On PyPI: [rattle-contracts](https://pypi.org/project/rattle-contracts/), [rattle-goals](https://pypi.org/project/rattle-goals/), [rattle-init](https://pypi.org/project/rattle-init/). Python 3.11+, standard library only.
 
 ## Try a real review in one minute
 
