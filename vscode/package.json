@@ -1,8 +1,8 @@
 {
   "name": "rattle-antt",
   "displayName": "Rattle and AnTT",
-  "description": "Highlight Rattle contracts and AnTT proofs, insert Unicode and proof snippets, and navigate compiler errors from Bazel tasks.",
-  "version": "0.1.1",
+  "description": "Complete and navigate Rattle code, check structure and format indentation offline. Highlight AnTT proofs and jump to build diagnostics.",
+  "version": "0.2.0",
   "publisher": "rattle-stack",
   "license": "Apache-2.0",
   "private": true,
@@ -12,19 +12,41 @@
     "directory": "vscode"
   },
   "engines": { "vscode": "^1.85.0" },
+  "main": "./src/extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": true },
+    "virtualWorkspaces": { "supported": true }
+  },
   "categories": ["Programming Languages", "Snippets"],
   "keywords": ["rattle", "antt", "proofs", "verification", "rattlestack"],
   "icon": "rattlestack.png",
   "files": [
-    "syntaxes/**",
-    "snippets/**",
-    "*-language-configuration.json",
+    "src/extension.js",
+    "src/language.js",
+    "src/scan.js",
+    "syntaxes/rattle.tmLanguage.json",
+    "syntaxes/antt.tmLanguage.json",
+    "snippets/rattle.json",
+    "snippets/antt.json",
+    "rattle-language-configuration.json",
+    "antt-language-configuration.json",
     "rattlestack.png",
     "README.md",
     "LICENSE",
     "NOTICE"
   ],
   "contributes": {
+    "configuration": {
+      "title": "RattleStack",
+      "properties": {
+        "rattle.structuralDiagnostics": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "description": "Report unmatched delimiters, unfinished literals and comments, and empty contract clauses in Rattle files. These checks do not run the compiler or verify proofs."
+        }
+      }
+    },
     "languages": [
       {
         "id": "rattle",

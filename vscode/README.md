@@ -1,14 +1,43 @@
 # Rattle and AnTT for VS Code
 
-Edit [Rattle](https://github.com/anthropics/rattle) programs in `.rt` files and AnTT proofs in `.antt` files. The extension highlights contracts, tuple fields, proof terms, holes and tactics. It adds comment commands, bracket pairing, snippets and the `$rattle` build problem matcher.
+Edit [Rattle](https://github.com/anthropics/rattle) programs in `.rt` files and AnTT proofs in `.antt` files. Version 0.2.0 adds completions, local navigation, structural diagnostics and indentation formatting for Rattle. Both languages keep syntax highlighting, snippets, bracket pairing, comment commands and the `$rattle` task matcher.
 
-This is an independent RattleStack extension. It has no runtime dependencies or activation code. Opening a file never launches a compiler. Highlighting describes the syntax seen in RattleStack Core and RattleBench, and does not type-check code or verify proofs.
+The independent RattleStack extension works offline. Its JavaScript runs in the desktop VS Code extension host and reads only open Rattle documents and the diagnostic setting. It has no runtime dependencies. It never opens imports, contacts a server, evaluates your project or runs a compiler. The language features also work in an untrusted workspace.
+
+## Try the editor
+
+Open `lib.rt` and try **Trigger Suggest** in this example.
+
+```rattle
+#[total]
+pub fn first(value: u16) -> (u16, bool)
+    ensures kept { result.0 ≡ value }
+    ensures valid { result.1 ≡ true }
+{
+    (value, true)
+}
+```
+
+- Inside `ensures`, type `res` to find `result`. Type `result.` to see the tuple fields `0` and `1`. A shared reference offers `now`. A mutable reference offers `old`, plus `new` in a postcondition.
+- In a contract, type `eq`, `le`, `implies` or `and` and accept the corresponding `≡`, `≤`, `→` or `×`. In code, try `u32::` for its integer limits.
+- Add a second function and start typing `fir` in its body. The suggestion shows the local declaration. **Go to Definition** on a call jumps to the declaration in this file. Use **Go to Symbol in Editor** for the outline. Hover over `ensures` to read its meaning.
+- Put the closing brace on the wrong indentation level, then run **Format Document**. Select **Rattle and AnTT** if prompted. The formatter uses the editor’s tab and space settings.
+
+Completions use names in the current file, including common parameters, local bindings and imports. Navigation is a best effort for unqualified names. It does not resolve modules, infer types or expand macros. AnTT retains its own declarative grammar and snippets.
+
+## What editor checks cover
+
+Replace the condition in `ensures kept` with an empty pair of braces. The Problems panel should show an empty-clause warning. Restore it, then remove the last brace to see an unmatched delimiter. Unfinished strings and block comments also produce diagnostics. These messages are labeled **RattleStack (structure only)**. A clean editor cannot establish type correctness or a proof verdict. Run a trusted Rattle build for that.
+
+To turn off just the live diagnostics, disable `rattle.structuralDiagnostics` in Settings. Build messages from `$rattle` remain separate. Editor checks pause on unusually large or deeply nested input.
+
+**Format Document** changes leading indentation only. It preserves line endings, blank lines, comment text, literal contents and token spelling. It leaves macro and ghost block contents alone. Files with structural diagnostics are left unchanged. Review the diff for unusual syntax and hand-aligned continuations.
 
 In [Core math](https://github.com/rattle-stack/core/tree/main/math), the grammar recognizes `f32` and `f64` in type arguments and paths such as `f32::from_bits`. It highlights each literal (`0.5`, `1.0f32`, `2.5e-4f64`) as one number and keeps tuple fields such as `result.0` separate. Both `#[total]` and the crate-level `#![total]` are recognized.
 
 ## Install locally
 
-Use VS Code 1.85 or later. If you already have the VSIX, choose **Extensions → … → Install from VSIX…** and select it.
+Use desktop VS Code 1.85 or later. If you already have the VSIX, choose **Extensions → … → Install from VSIX…** and select it.
 
 To build a local copy with Node.js 22+ and npm, run these commands from the `vscode` directory of the Tools checkout.
 
@@ -90,7 +119,9 @@ npm ci --ignore-scripts
 npm test
 ```
 
-The tests use the real TextMate and Oniguruma libraries, check snippet defaults and editing rules, and exercise the task matcher. In the full Tools checkout they also read the two compiler logs in `../goals/fixtures`. The VSIX excludes the tests and both development libraries.
+The tests use TextMate and Oniguruma for the grammars. They exercise the language services and load the actual entrypoint against a mock VS Code API. They also check snippets, editing rules and the problem matcher. In the full Tools checkout they read two compiler logs in `../goals/fixtures`.
+
+From this folder, run `python3 -B test/test_vsix.py` to exercise the package checker, then `python3 -B ../ci/check_extension.py rattle-antt.vsix` on the package built above. It compares the manifest, runtime files, syntax assets, notices and documentation with this checkout. The VSIX excludes tests and development dependencies.
 
 ## License
 

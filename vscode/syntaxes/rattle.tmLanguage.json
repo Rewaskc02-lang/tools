@@ -61,10 +61,23 @@
       "patterns": [{ "include": "#block-comment" }]
     },
     "string": {
-      "name": "string.quoted.double.rattle",
-      "begin": "\"",
-      "end": "\"",
-      "patterns": [{ "name": "constant.character.escape.rattle", "match": "\\\\." }]
+      "patterns": [
+        {
+          "name": "string.quoted.double.raw.rattle",
+          "begin": "\\b(?:br|cr|r)(#{0,255})\"",
+          "end": "\"\\1"
+        },
+        {
+          "name": "string.quoted.single.rattle",
+          "match": "(?:\\bb)?'(?:\\\\(?:x[0-9a-fA-F]{2}|u\\{[0-9a-fA-F_]+\\}|.)|[^'\\\\\\r\\n])'"
+        },
+        {
+          "name": "string.quoted.double.rattle",
+          "begin": "(?:\\b[bc])?\"",
+          "end": "\"",
+          "patterns": [{ "name": "constant.character.escape.rattle", "match": "\\\\." }]
+        }
+      ]
     },
     "expression": {
       "patterns": [

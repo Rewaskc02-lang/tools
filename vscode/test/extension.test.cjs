@@ -57,7 +57,9 @@ test('both file types register a matching grammar and snippet set', () => {
     assert.ok(syntax.get(id))
     assert.ok(snippetSet(id).length)
   }
-  assert.equal(manifest.main, undefined)
+  assert.equal(manifest.main, './src/extension.js')
+  assert.equal(manifest.capabilities.untrustedWorkspaces.supported, true)
+  assert.equal(manifest.capabilities.virtualWorkspaces.supported, true)
   assert.equal(manifest.dependencies, undefined)
   assert.ok(read('LICENSE').includes('Apache License'))
   assert.ok(read('NOTICE').includes('RattleStack'))
@@ -161,6 +163,21 @@ test('comments and strings suppress false keywords and braces', () => {
     assert.ok(!line.some(t => t.text === 'hidden' || t.text === 'ensures' && line !== lines[4]))
   }
   scoped(lines[6], '// fn hidden()', 'string.quoted.double.rattle')
+})
+
+test('Rattle character literals and raw strings keep contract punctuation opaque', () => {
+  const lines = tokenize('rattle', [
+    "let brace = b'}'; let slash = '\\\\';",
+    'let bytes = br##"line "# /* {',
+    'ensures fake { } // "##; let after = 1;',
+    "fn borrow<'a>(x: &'a str) {}"
+  ].join('\n'))
+  scoped(lines[0], "b'}'", 'string.quoted.single.rattle')
+  scoped(lines[0], "'\\\\'", 'string.quoted.single.rattle')
+  assert.ok(lines[2].some(t => t.scope === 'string.quoted.double.raw.rattle'))
+  assert.ok(!lines[2].some(t => t.scope === 'keyword.control.contract.rattle'))
+  scoped(lines[2], 'let', 'storage.type.rattle')
+  assert.ok(!lines[3].some(t => t.scope === 'string.quoted.single.rattle'))
 })
 
 test('AnTT preserves generated names and distinguishes tactics from holes', () => {
