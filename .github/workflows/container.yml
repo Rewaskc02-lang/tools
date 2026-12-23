@@ -40,7 +40,7 @@ jobs:
         working-directory: container
         run: |
           python3 -m pip --isolated --disable-pip-version-check download \
-            --require-hashes --only-binary=:all: --no-deps -r requirements.txt -d wheels
+            --require-hashes --only-binary=:all: --no-deps --no-index -r wheel-sources.txt -d wheels
       - name: Build and test with no network access inside the container
         shell: bash
         run: |

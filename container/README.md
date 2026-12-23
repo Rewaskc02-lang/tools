@@ -74,11 +74,11 @@ run_rattlestack_tools rattle-lock --project reader --catalog dist/catalog.json -
 
 ## Build locally
 
-From this directory, stage the three wheels pinned in [requirements.txt](requirements.txt). Use Python 3.11 or newer for this download, or supply the verified wheels directly in `wheels/`.
+From this directory, stage the exact release files in [wheel-sources.txt](wheel-sources.txt). This avoids stale package listings immediately after a release. The offline build checks all three versions and hashes against [requirements.txt](requirements.txt) again. Use Python 3.11 or newer for this download, or supply the verified wheels directly in `wheels/`.
 
 ```sh
 python3 -m pip download --no-deps --only-binary=:all: --require-hashes \
-  --dest wheels -r requirements.txt
+  --no-index --dest wheels -r wheel-sources.txt
 docker buildx build --network=none --load --tag rattlestack-tools:local .
 docker run --rm --network none rattlestack-tools:local
 ```
