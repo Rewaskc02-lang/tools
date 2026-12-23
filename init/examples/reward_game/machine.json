@@ -1,0 +1,32 @@
+{
+  "schema": "rattle-machine/1",
+  "name": "reward_game",
+  "initial": "trail",
+  "states": ["trail", "bridge", "vault", "claimed"],
+  "events": ["left", "right", "claim", "restart"],
+  "effects": ["none", "coin"],
+  "transitions": [
+    {"from": "trail",   "event": "left",    "to": "bridge",  "effect": "none"},
+    {"from": "trail",   "event": "right",   "to": "trail",   "effect": "none"},
+    {"from": "trail",   "event": "claim",   "to": "trail",   "effect": "none"},
+    {"from": "trail",   "event": "restart", "to": "trail",   "effect": "none"},
+    {"from": "bridge",  "event": "left",    "to": "trail",   "effect": "none"},
+    {"from": "bridge",  "event": "right",   "to": "vault",   "effect": "none"},
+    {"from": "bridge",  "event": "claim",   "to": "bridge",  "effect": "none"},
+    {"from": "bridge",  "event": "restart", "to": "trail",   "effect": "none"},
+    {"from": "vault",   "event": "left",    "to": "vault",   "effect": "none"},
+    {"from": "vault",   "event": "right",   "to": "vault",   "effect": "none"},
+    {"from": "vault",   "event": "claim",   "to": "claimed", "effect": "coin"},
+    {"from": "vault",   "event": "restart", "to": "trail",   "effect": "none"},
+    {"from": "claimed", "event": "left",    "to": "claimed", "effect": "none"},
+    {"from": "claimed", "event": "right",   "to": "claimed", "effect": "none"},
+    {"from": "claimed", "event": "claim",   "to": "claimed", "effect": "none"},
+    {"from": "claimed", "event": "restart", "to": "trail",   "effect": "none"}
+  ],
+  "forbid": [
+    {"name": "no_double_claim", "from": "claimed", "event": "claim", "effect": "coin"},
+    {"name": "no_coin_on_trail", "from": "trail", "event": "claim", "effect": "coin"},
+    {"name": "no_coin_on_bridge", "from": "bridge", "event": "claim", "effect": "coin"},
+    {"name": "close_after_reward", "from": "vault", "event": "claim", "to": "vault", "effect": "coin"}
+  ]
+}
