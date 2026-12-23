@@ -24,6 +24,8 @@ rattle-stack add sample-wire@1.0.0 --dry-run
 
 You should see `binary -> bytes`. The last command previews a second package with a 24-bit reader. Review it, then replace `--dry-run` with `--apply` to write the change. Use `rattle-stack audit` to check both pins. This workflow never compiles or runs downloaded code. A real build uses the [separate Linux toolchain](init/CHECK.md).
 
+If you have multiple Rattle tools installed, use `rattle-stack check --dry-run` to select this project's build preview unambiguously. The [community toolchain](https://github.com/rattle-tools/setup-rattle#the-rattle-run--rattle-build--rattle-check-commands-020-and-later) also ships a command named `rattle-check`.
+
 ## Choose a tool
 
 | I want to… | Use | First command or shortcut |

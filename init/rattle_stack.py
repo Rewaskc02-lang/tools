@@ -1,4 +1,4 @@
-"""Search RattleStack and pin an author's release into a project. Never run a build."""
+"""Find, prepare and check Rattle packages. Only the check command can run a build."""
 
 import argparse
 from contextlib import ExitStack
@@ -12,14 +12,23 @@ from tempfile import TemporaryDirectory
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 import rattle_add
+import rattle_check
 import rattle_doctor
 import rattle_inspect
 import rattle_init
+import rattle_lock
+import rattle_pack
 import rattle_publish
 from rattle_catalog import _unique, parse_catalog
 from rattle_vendor import _directory, _read
 
 BASE = "https://rattle-stack.github.io/registry/"
+# Resolve bundled modules directly, never a same-named executable from PATH.
+LOCAL_COMMANDS = {
+    "check": (rattle_check, "verify the project, or preview the build with --dry-run"),
+    "lock": (rattle_lock, "inspect the dependency tree or check the local lock"),
+    "pack": (rattle_pack, "pack a source library and its release catalog"),
+}
 LIMIT = 1024 * 1024
 MODULE = re.compile(r"[a-z](?:[a-z0-9_.-]{0,62}[a-z0-9])?")
 ID = re.compile(r"[a-z][a-z0-9_-]{0,96}")
@@ -152,6 +161,8 @@ def make_parser():
     rattle_init.version_flag(parser)
     parser.add_argument("--index", type=Path, action="append", help="local index.json and its modules/ tree for offline use")
     sub = parser.add_subparsers(dest="action", required=True)
+    for command, (_, description) in LOCAL_COMMANDS.items():
+        sub.add_parser(command, help=description)
     rattle_inspect.register(sub)
     rattle_doctor.register(sub)
     rattle_publish.register(sub)
@@ -161,9 +172,9 @@ def make_parser():
     show = sub.add_parser("show", help="review the publisher, source and exact pin")
     show.add_argument("package", metavar="ID[@X.Y.Z]")
     show.add_argument("--json", action="store_true")
-    new = sub.add_parser("new", help="start a project with a selected dependency", allow_abbrev=False)
+    new = sub.add_parser("new", help="start a project, optionally with a dependency", allow_abbrev=False)
     new.add_argument("name")
-    new.add_argument("--with", required=True, dest="package", action="append", metavar="ID[@X.Y.Z]")
+    new.add_argument("--with", dest="package", action="append", metavar="ID[@X.Y.Z]")
     new.add_argument("--vscode", action="store_true")
     new.add_argument("--dry-run", action="store_true")
     add = sub.add_parser("add", help="preview or apply a dependency to a generated project", allow_abbrev=False)
@@ -195,6 +206,11 @@ def run(args):
     if args.action == "why":
         project = rattle_inspect.checked_project(args.project)
         return rattle_inspect.display(rattle_inspect.why(project, args.library), args.json)
+    if args.action in LOCAL_COMMANDS:
+        raise ValueError("Omit --index for local commands.")
+    if args.action == "new" and not args.package:
+        return rattle_init.main([args.name, *(["--vscode"] if args.vscode else []),
+                                 *(["--dry-run"] if args.dry_run else [])])
     modules, items = read_index(args.index)
     if args.action == "audit":
         project = rattle_inspect.checked_project(args.project)
@@ -218,7 +234,7 @@ def run(args):
         return 0
     row, version = lookup(items, args.package)
     report = {"id": row["id"], "version": version, "author": row["author"], "source": row["source"],
-              "page": BASE + "#/packages/" + row["id"]}
+              "page": BASE + "packages/" + row["id"] + "/"}
     if row["kind"] == "tool":
         if args.action != "show":
             raise ValueError("Select a library or example. Open the tool page for installation steps.")
@@ -254,6 +270,9 @@ def run(args):
 
 
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] in LOCAL_COMMANDS:
+        return LOCAL_COMMANDS[argv[0]][0].main(argv[1:])
     args = make_parser().parse_args(argv)
     try:
         return run(args)

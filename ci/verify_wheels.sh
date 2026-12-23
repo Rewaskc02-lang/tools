@@ -18,6 +18,8 @@ python -m pip install --no-index --no-deps "$wheels"/rattle_init-*.whl
   rattle-add --check --json
   rattle-lock --check --json
   rattle-check --dry-run --json
+  rattle-stack check --dry-run --json
+  rattle-stack lock --check
 )
 python -m pip install --no-index --no-deps "$wheels"/*.whl
 python ci/check_installed.py

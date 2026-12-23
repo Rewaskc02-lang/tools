@@ -68,6 +68,23 @@ class RegistryClientTest(unittest.TestCase):
             self.assertEqual(selected["source"], SOURCE)
             self.assertIn("Unknown version", self.cli("show", "wire@8.0.0", code=2))
 
+    def test_local_commands_ignore_external_executables_and_do_not_fetch_index(self):
+        with (patch.object(stack, "fetch", side_effect=AssertionError),
+              patch("subprocess.Popen", side_effect=AssertionError),
+              redirect_stdout(io.StringIO())):
+            self.assertEqual(stack.main(["new", "app", "--vscode"]), 0)
+            with chdir("app"):
+                self.assertEqual(stack.main(["lock", "--check"]), 0)
+                self.assertEqual(stack.main(["check", "--dry-run"]), 0)
+            self.assertEqual(stack.main(["pack", str(SAMPLE), "--list"]), 0)
+
+    def test_audit_does_not_recommend_an_update_that_drops_an_export(self):
+        self.cli("new", "frames", "--with", "wire")
+        self.index["modules"]["sample_data"]["versions"]["2.0.0"] = {"exports": ["text"]}
+        self.save()
+        outcome = json.loads(self.cli("audit", "--project", "frames", "--json"))
+        self.assertEqual(outcome["packages"][0]["latest"], "1.0.0")
+
     def test_two_module_project_and_nonmutating_default(self):
         self.cli("new", "frames", "--with", "binary")
         def snapshot():

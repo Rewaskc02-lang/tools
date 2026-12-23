@@ -29,8 +29,8 @@ rattle-stack add sample-wire@1.0.0 --apply
 rattle-stack why bytes
 rattle-stack why sample_data:wire
 rattle-stack audit
-rattle-lock --check
-rattle-check --dry-run
+rattle-stack lock --check
+rattle-stack check --dry-run
 ```
 
 The first explanation shows `binary -> bytes`. The second shows `wire` as a direct dependency. The installed build graph should contain these three libraries. The sample module's separate text reader stays out of it. The two packages in this example are both maintained by RattleStack.
@@ -38,6 +38,8 @@ The first explanation shows `binary -> bytes`. The second shows `wire` as a dire
 `add` previews changes by default. It refuses to silently replace a conflicting pin. A successful edit preserves application code and proof files. When adding a second module it migrates the generated lock to the multi-module format. The [package guide](PACKAGES.md) covers local vendored sources and recovery after interrupted edits.
 
 ## What each check tells you
+
+Use `rattle-stack new my_app` for a dependency-free starter that works offline. The `check`, `lock` and `pack` subcommands always run the RattleStack tools installed with this package. They also work when a different toolchain has placed its own `rattle-check` earlier on your PATH. Existing `rattle-check`, `rattle-lock` and `rattle-pack` entry points are still available.
 
 | Command | Scope |
 | --- | --- |
