@@ -17,7 +17,8 @@ concurrency:
 
 env:
   IMAGE: ghcr.io/rattle-stack/tools
-  VERSION: "0.3.0"
+  VERSION: "0.4.0"
+  PREVIOUS_VERSION: "0.3.0"
 
 jobs:
   build:
@@ -56,6 +57,7 @@ jobs:
           docker run "${opts[@]}" "$candidate" rattle-init example --with binary
           docker run "${opts[@]}" "$candidate" rattle-lock --project example --check
           docker run "${opts[@]}" -w /work/example "$candidate" rattle-check --dry-run --json
+          docker run "${opts[@]}" -w /work/example "$candidate" rattle-stack why bytes --json
           test "$(stat -c '%u' "$RUNNER_TEMP/client/example/rattle.lock")" = "$(id -u)"
           docker image save -o "$RUNNER_TEMP/$ARCH.tar" "$candidate"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -98,10 +100,21 @@ jobs:
           mkdir -m 700 "$DOCKER_CONFIG"
           echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           tags=(--tag "$IMAGE:$VERSION")
-          # Protect existing release tags. Do not move a previous latest alias.
+          # Never replace numbered releases. Move latest only from the previous
+          # published multi-platform image, leaving that numbered tag available.
           for tag in "$VERSION" "$VERSION-amd64" "$VERSION-arm64" latest; do
             if out=$(docker buildx imagetools inspect "$IMAGE:$tag" 2>&1); then
-              if [[ "$tag" == latest ]]; then continue; fi
+              if [[ "$tag" == latest ]]; then
+                actual=$(awk '/^Digest:/ {print $2; exit}' <<<"$out")
+                previous=$(docker buildx imagetools inspect "$IMAGE:$PREVIOUS_VERSION")
+                expected=$(awk '/^Digest:/ {print $2; exit}' <<<"$previous")
+                if [[ ! "$expected" =~ ^sha256:[0-9a-f]{64}$ || "$actual" != "$expected" ]]; then
+                  echo "The current latest digest differs from $PREVIOUS_VERSION. Review before promoting." >&2
+                  exit 1
+                fi
+                tags+=(--tag "$IMAGE:latest")
+                continue
+              fi
               echo "Tag already exists: $tag" >&2
               exit 1
             fi
@@ -124,3 +137,8 @@ jobs:
           docker buildx imagetools inspect "$IMAGE:$VERSION"
           docker buildx imagetools inspect --raw "$IMAGE:$VERSION" \
             | jq -e '([.manifests[].platform | select(.os == "linux") | .architecture] | sort) == ["amd64","arm64"]'
+          versioned=$(docker buildx imagetools inspect "$IMAGE:$VERSION")
+          promoted=$(docker buildx imagetools inspect "$IMAGE:latest")
+          digest=$(awk '/^Digest:/ {print $2; exit}' <<<"$versioned")
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          test "$digest" = "$(awk '/^Digest:/ {print $2; exit}' <<<"$promoted")"

@@ -18,7 +18,7 @@ def main():
         raise RuntimeError("Expected a non-root user and /work as the working directory.")
     if shutil.which("bazel") or shutil.which("rattle"):
         raise RuntimeError("Unexpected build tool in the CLI image.")
-    for name, expected in (("rattle-init", "0.3.0"), ("rattle-goals", "0.3.1"), ("rattle-contracts", "0.3.0")):
+    for name, expected in (("rattle-init", "0.4.0"), ("rattle-goals", "0.3.1"), ("rattle-contracts", "0.3.0")):
         if version(name) != expected:
             raise RuntimeError(f"Expected {name} {expected}.")
 
@@ -46,7 +46,16 @@ def main():
     goals = json.loads(run("rattle-goals", "--json", cwd=project))
     if preview["target"] != "//:consumer" or contracts["count"] != 1 or goals["count"] != 0:
         raise RuntimeError("Unexpected build preview, contract list or diagnostics.")
-    print("Checked all seven CLI commands, including local package and lock verification.")
+    run("rattle-stack", "new", "empty", cwd=root)
+    run("rattle-stack", "doctor", "--project", "empty", "--json", cwd=root)
+    run("rattle-stack", "lock", "--check", cwd=root / "empty")
+    run("rattle-init", "combined", "--with", "ascii", cwd=root)
+    run("rattle-add", "--project", "combined", "--catalog", catalog, "--apply", "wire", cwd=root)
+    result = json.loads(run("rattle-stack", "lock", "--check", "--json", cwd=root / "combined"))
+    if result["direct"] != ["rattlestack_core:ascii", "sample:wire"]:
+        raise RuntimeError(f"Unexpected two-package lock {result!r}")
+    run("rattle-stack", "check", "--dry-run", "--json", cwd=root / "combined")
+    print("Checked all eight launchers, including two packages in one locked project.")
 
 
 if __name__ == "__main__":
