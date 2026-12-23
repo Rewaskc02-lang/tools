@@ -68,6 +68,32 @@ class RegistryClientTest(unittest.TestCase):
             self.assertEqual(selected["source"], SOURCE)
             self.assertIn("Unknown version", self.cli("show", "wire@8.0.0", code=2))
 
+    def test_unknown_listing_suggests_ids_without_applying_any_changes(self):
+        self.cli("new", "frames", "--with", "binary")
+        project = Path("frames")
+
+        def snapshot():
+            return {p.relative_to(project): p.read_bytes() for p in project.rglob("*") if p.is_file()}
+
+        before = snapshot()
+        args = ["add", "core-bianry", "--project", "frames", "--apply"]
+        with patch.object(stack, "verified_catalog", side_effect=AssertionError("unexpected selection")):
+            error = self.cli(*args, code=2)
+            self.assertIn("Did you mean: core-binary?", error)
+            report = json.loads(self.cli(*args, "--json", code=2))
+        self.assertEqual(set(report), {"status", "error"})
+        self.assertEqual(report["status"], "error")
+        self.assertIn("core-binary", report["error"])
+        self.assertEqual(before, snapshot())
+
+    def test_listing_suggestions_are_limited_and_stable(self):
+        items = {f"example-binary{i}": {"id": f"example-binary{i}", "name": f"binary{i}"}
+                 for i in (4, 2, 3, 1)}
+        with self.assertRaisesRegex(ValueError, r"example-binary1, example-binary2, example-binary3\?"):
+            stack.lookup(items, "example-binary")
+        with self.assertRaisesRegex(ValueError, "Try rattle-stack search"):
+            stack.lookup(items, "unrelated")
+
     def test_local_commands_ignore_external_executables_and_do_not_fetch_index(self):
         with (patch.object(stack, "fetch", side_effect=AssertionError),
               patch("subprocess.Popen", side_effect=AssertionError),
