@@ -2,6 +2,7 @@
 
 import argparse
 from dataclasses import asdict
+from hashlib import file_digest
 import json
 import os
 from pathlib import Path
@@ -78,6 +79,28 @@ def _check_locks(locked: bool) -> None:
             raise ValueError("Missing MODULE.bazel.lock. Run rattle-check without --locked first.") from exc
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
             raise ValueError("Expected a regular MODULE.bazel.lock with no symbolic or hard links.")
+
+
+def _lock_hashes() -> dict[str, bytes]:
+    """Detect a changed, missing or redirected lock even when a build exits successfully."""
+    from rattle_catalog import _regular
+
+    hashes = {}
+    for name in ("rattle.lock", "MODULE.bazel.lock"):
+        with _regular(Path(name), sys.maxsize) as stream:
+            hashes[name] = file_digest(stream, "sha256").digest()
+    return hashes
+
+
+def _verify_unchanged(report: dict, before: dict[str, bytes]) -> None:
+    try:
+        after = _lock_hashes()
+        changed = [name for name in before if before[name] != after[name]]
+        if changed:
+            raise ValueError("Changed " + ", ".join(changed))
+    except (OSError, ValueError) as exc:
+        report.update(status="failed", exit_code=report["exit_code"] or 2,
+                      error=f"Locked build did not preserve both lockfiles. {exc}")
 
 
 def _command(target: str, dry_run: bool, locked: bool = False) -> list[str]:
@@ -167,13 +190,16 @@ def main(argv: list[str] | None = None) -> int:
         args = cli.parse_args(argv)
         if args.target and len(args.target) > 1:
             raise ValueError("Specify --target only once.")
-        target = report["target"] = _target(args.target[0] if args.target else None)
         _check_locks(args.locked)
+        target = report["target"] = _target(args.target[0] if args.target else None)
         command = report["command"] = _command(target, args.dry_run, args.locked)
         if args.dry_run:
             report.update(status="dry_run", exit_code=0)
         else:
+            before = _lock_hashes() if args.locked else None
             summary = _build(report)
+            if before is not None:
+                _verify_unchanged(report, before)
     except (OSError, ValueError) as exc:
         report["error"] = str(exc) or type(exc).__name__
 
@@ -186,7 +212,10 @@ def main(argv: list[str] | None = None) -> int:
             "'--override_module=rattle=$RATTLE_HOME/rattle'", '--override_module=rattle="$RATTLE_HOME/rattle"'
         ))
     else:
-        print(f"Bazel build {report['status']} for {target} (exit {report['exit_code']}).")
+        if report["error"]:
+            _show(report["error"])
+        else:
+            print(f"Bazel build {report['status']} for {target} (exit {report['exit_code']}).")
         for block in summary:
             _show(block)
         if report["diagnostic_error"]:

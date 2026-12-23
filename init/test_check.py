@@ -44,6 +44,8 @@ rattle_library(
         self.locks = {}
         self.enterContext(patch.object(Path, "lstat", autospec=True, side_effect=self.lock_stat))
         self.check_project = Mock()
+        self.hashes = self.enterContext(patch.object(rattle_check, "_lock_hashes",
+                                                     return_value={"rattle.lock": b"a", "MODULE.bazel.lock": b"b"}))
         self.enterContext(patch.dict(sys.modules, {
             "rattle_goals": None,
             "rattle_lock": SimpleNamespace(check_project=self.check_project),
@@ -149,6 +151,20 @@ rattle_library(
         self.assertEqual(report["status"], "failed")
         self.assertEqual(report["bazel_exit_code"], 48)
         self.assertEqual(err, log.decode())
+
+    def test_locked_build_that_changes_a_lock_cannot_report_success(self):
+        for name in ("rattle.lock", "MODULE.bazel.lock"):
+            self.locks[Path(name)] = SimpleNamespace(st_mode=stat.S_IFREG, st_nlink=1)
+        for name in ("rattle.lock", "MODULE.bazel.lock"):
+            self.hashes.side_effect = [{name: b"original"}, {name: b"changed"}]
+            report, _ = self.invoke("--json", "--locked", expect=2)
+            self.assertEqual(report["status"], "failed")
+            self.assertEqual(report["bazel_exit_code"], 0)
+            self.assertIn(name, report["error"])
+        self.hashes.side_effect = [{"rattle.lock": b"original"}, FileNotFoundError("missing lock")]
+        report, _ = self.invoke("--json", "--locked", code=47)
+        self.assertEqual(report["bazel_exit_code"], 47)
+        self.assertIn("missing lock", report["error"])
 
     def test_first_build_checks_project_without_forcing_bazel_lock(self):
         self.locks[Path("rattle.lock")] = SimpleNamespace(st_mode=stat.S_IFREG, st_nlink=1)

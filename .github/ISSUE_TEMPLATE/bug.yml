@@ -1,0 +1,30 @@
+name: Command or editor bug
+description: Report unexpected output, a missed diagnostic or an editor problem.
+labels: ["bug"]
+body:
+  - type: input
+    id: component
+    attributes:
+      label: Tool or extension
+      placeholder: rattle-goals, rattle-contracts or Rattle and AnTT for VS Code
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we reproduce it?
+      description: Paste a command and a few lines of input, or describe the editor steps. Remove credentials and private paths.
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Expected and actual behavior
+      description: Include the important part of the output and exit status, or a small screenshot if useful.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Versions and operating system
+      description: Include the tool version or commit and Python or VS Code version if known.

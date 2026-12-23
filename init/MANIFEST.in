@@ -1,4 +1,4 @@
-include CHECK.md PACKAGES.md test_*.py
+include CHECK.md DOCTOR.md PACKAGES.md PUBLISH.md REGISTRY.md test_*.py
 include examples/sample_data/rattle-package.json
 include examples/sample_data/MODULE.bazel
 include examples/sample_data/LICENSE

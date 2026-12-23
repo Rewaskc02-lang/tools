@@ -1,4 +1,6 @@
-<a href="https://github.com/rattle-stack"><img src=".github/brand/rattlestack.png" width="88" height="88" alt="RattleStack"></a>
+<a href="https://github.com/rattle-stack"><img src=".github/brand/banner.png" width="100%" alt="RattleStack Tools · Create, inspect and share Rattle libraries"></a>
+
+[**Package registry**](https://rattle-stack.github.io/registry/) · [Publish a library](init/PUBLISH.md) · [Fix my setup](init/DOCTOR.md) · [Contribute](CONTRIBUTING.md)
 
 # RattleStack Tools
 
@@ -6,10 +8,33 @@
 
 Create a [Rattle](https://github.com/anthropics/rattle) library, add a dependency and check what the code promises. The Python tools use the standard library. Building a project needs a separate Rattle toolchain. The VS Code extension works independently.
 
+## Try the package manager
+
+In a Python 3.11+ virtual environment, find a library, inspect its origin and create a project.
+
+```sh
+python3 -m pip install "rattle-init==0.4.0"
+rattle-stack doctor
+rattle-stack search packet
+rattle-stack new frames --with core-binary@0.2.0
+cd frames
+rattle-stack why bytes
+rattle-stack add sample-wire@1.0.0 --dry-run
+```
+
+You should see `binary -> bytes`. The last command previews a second package with a 24-bit reader. Review it, then replace `--dry-run` with `--apply` to write the change. Use `rattle-stack audit` to check both pins. This workflow never compiles or runs downloaded code. A real build uses the [separate Linux toolchain](init/CHECK.md).
+
+## Choose a tool
+
 | I want to… | Use | First command or shortcut |
 | --- | --- | --- |
+| Find packages by name or author | [Registry](init/REGISTRY.md) | `rattle-stack search ascii` |
+| See what works on this machine | [Doctor](init/DOCTOR.md) | `rattle-stack doctor` |
+| Find out why a dependency is present | [Dependency paths](init/REGISTRY.md) | `rattle-stack why bytes` |
+| Check for a withdrawn or changed release | [Audit](init/REGISTRY.md) | `rattle-stack audit` |
+| Prepare a registry submission | [Publishing](init/PUBLISH.md) | `rattle-stack prepare --help` |
 | Start a library with a proof and build target | [Rattle Init](init/) | `rattle-init packets --vscode` |
-| Add a [Core library](https://github.com/rattle-stack/core/releases/tag/v0.1.0) to a generated project | [Rattle Add](init/README.md#select-libraries) | `rattle-add binary --dry-run` |
+| Add a [Core library](https://github.com/rattle-stack/core/releases/tag/v0.2.0) to a generated project | [Rattle Add](init/README.md#select-libraries) | `rattle-add binary --dry-run` |
 | Share a Rattle library with other developers | [Rattle Pack](init/PACKAGES.md) | `rattle-pack rattle-package.json --list` |
 | Verify the package selection and inspect the graph | [Rattle Lock](init/README.md#lock-dependencies) | `rattle-lock --check --json` |
 | Check one target and capture its proof diagnostics | [Rattle Check](init/CHECK.md) | `rattle-check --json` |
@@ -23,12 +48,12 @@ Create a [Rattle](https://github.com/anthropics/rattle) library, add a dependenc
 ## Install
 
 ```sh
-python3 -m pip install rattle-contracts rattle-goals "rattle-init==0.3.0"
+python3 -m pip install rattle-contracts rattle-goals "rattle-init==0.4.0"
 ```
 
 On PyPI: [rattle-contracts](https://pypi.org/project/rattle-contracts/), [rattle-goals](https://pypi.org/project/rattle-goals/), [rattle-init](https://pypi.org/project/rattle-init/). Python 3.11+, standard library only.
 
-For Docker, the [Tools container](container/) bundles all seven commands in a non-root image for Linux AMD64 and ARM64. It includes the build preview. Verification uses a separately installed compiler.
+For Docker, the [Tools container](container/) bundles the Python commands in a non-root image for Linux AMD64 and ARM64. It includes the build preview. Verification uses a separately installed compiler.
 
 ## Start a packet reader
 
@@ -44,7 +69,7 @@ rattle-check --dry-run
 
 These commands work offline after installation. `rattle-init` includes `rattle-add`, `rattle-pack`, `rattle-lock` and `rattle-check`. The starter reads a big-endian length from a byte slice. Adding spans updates the build dependencies and prints an import while keeping your source intact.
 
-Use `rattle-init --list` to see all five libraries. The root Bazel module pins a [Core source archive](https://github.com/rattle-stack/core/releases/tag/v0.1.0) and its checksum. Bazel builds only the selected targets and their dependencies. For a customized build, `rattle-add --print binary` shows the setup without editing files.
+Use `rattle-init --list` to see all six libraries. The root Bazel module pins a [Core source archive](https://github.com/rattle-stack/core/releases/tag/v0.2.0) and its checksum. Bazel builds only the selected targets and their dependencies. For a customized build, `rattle-add --print binary` shows the setup without editing files.
 
 On [Linux with the compiler](init/README.md#check-the-example-on-linux), run `rattle-check` in the trusted project to build it. `rattle-check --json` sends structured results to stdout and Bazel logs to stderr. The [command reference](init/CHECK.md) explains the exit status and optional proof summaries.
 

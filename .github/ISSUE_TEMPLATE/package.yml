@@ -1,0 +1,30 @@
+name: Package or lockfile problem
+description: Reproduce a package selection, catalog, dependency or lockfile error.
+labels: ["bug", "area: packages"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use a public package or a small invented example. Leave out tokens, private URLs and complete project archives.
+  - type: input
+    id: selection
+    attributes:
+      label: Package and version
+      description: Give the selector, module or example name. Include the tool version if known.
+    validations:
+      required: true
+  - type: textarea
+    id: commands
+    attributes:
+      label: Commands in order
+      description: Start with how you created or opened the project. Include any preview or apply flags.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: changes
+    attributes:
+      label: What went wrong?
+      description: Describe the expected selection or pin and what you found. Include a small file diff or the first relevant error.
+    validations:
+      required: true

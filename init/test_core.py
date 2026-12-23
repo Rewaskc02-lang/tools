@@ -61,7 +61,7 @@ class PackageTests(unittest.TestCase):
         self.assertEqual(listing["module"], "rattlestack_core")
         self.assertRegex(listing["sha256"], "^[0-9a-f]{64}$")
         direct = {x["library"]: x["uses"] for x in listing["targets"]}
-        self.assertEqual(direct, {"bytes": [], "math": [], "spans": [],
+        self.assertEqual(direct, {"ascii": [], "bytes": [], "math": [], "spans": [],
                                   "binary": ["bytes"], "linear": ["math"]})
         snippet = self.invoke(add.main, "--print", "binary", "binary")
         self.assertEqual(snippet.count("archive_override("), 1)

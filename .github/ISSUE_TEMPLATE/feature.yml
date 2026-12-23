@@ -1,0 +1,23 @@
+name: Workflow improvement
+description: Suggest a command, diagnostic, documentation or editor change.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: task
+    attributes:
+      label: What are you trying to do?
+      description: Show the step that is confusing, missing or repetitive.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What would a better result look like?
+      description: A sample command, a proposed message or a short editor interaction is enough.
+    validations:
+      required: true
+  - type: textarea
+    id: compatibility
+    attributes:
+      label: What should keep working?
+      description: Mention existing scripts, output formats or projects that rely on the current behavior.

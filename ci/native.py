@@ -56,6 +56,57 @@ def locked_build(project):
     print("Strict build preserved both locks", project.name, flush=True)
 
 
+FRAME_SIZE = """
+#[total]
+pub fn frame_size(high: u8, middle: u8, low: u8) -> u32
+    ensures size { result ≡ high * 65536 + middle * 256 + low + 3 }
+{
+    read_u24_be(high, middle, low) + 3
+}
+"""
+
+
+def mixed(root):
+    """Use both readers in a single, relocated project and inspect the real Bazel graph."""
+    manifest = Path(__file__).resolve().parents[1] / "init/examples/sample_data/rattle-package.json"
+    dist = root / "mixed release"
+    run(root, "rattle-pack", manifest, "--out", dist)
+    run(root, "rattle-init", "receiver", "--with", "binary")
+    app = root / "receiver"
+    names = ("src/lib.rt", "proofs/Lib.antt", "MODULE.bazel", "BUILD.bazel", "rattle.lock")
+    before = {name: (app / name).read_bytes() for name in names}
+    command = ("rattle-add", "--project", app, "--catalog", dist / "catalog.json", "wire", "--json")
+    plan = json.loads(run(root, *command, "--dry-run"))
+    if plan["status"] != "dry_run" or any((app / n).read_bytes() != before[n] for n in names):
+        raise ValueError("The mixed-package preview changed the project")
+    applied = json.loads(run(root, *command, "--apply"))
+    if (applied != dict(plan, status="applied") or
+            any((app / n).read_bytes() != before[n] for n in names[:2]) or
+            not (app / "MODULE.bazel").read_bytes().startswith(before["MODULE.bazel"])):
+        raise ValueError("Adding wire changed the existing client or pin")
+    source = app / "src/lib.rt"
+    source.write_text(plan["imports"][0] + "\n" + source.read_text(encoding="utf-8") + FRAME_SIZE,
+                      encoding="utf-8")
+    clone = root / "relocated" / app.name
+    shutil.copytree(app, clone)
+    dist.rename(root / "archived mixed release")
+    report = json.loads(run(clone, "rattle-lock", "--check", "--json"))
+    if (report["direct"] != ["rattlestack_core:binary", "sample_data:wire"] or
+            report["closure"] != ["rattlestack_core:binary", "rattlestack_core:bytes", "sample_data:wire"]
+            or report["vendored_files"] != 9):
+        raise ValueError(report)
+    output = run(clone, "bazel", "--ignore_all_rc_files", "query", "--noimplicit_deps",
+                 "--override_module=rattle=" + str(Path(os.environ["RATTLE_HOME"]) / "rattle"),
+                 "deps(//:receiver)")
+    core = set(re.findall(r"//[a-z_]+:stack_([a-z_]+)$", output, re.M))
+    exports = set(re.findall(r"//codec/[a-z_]+:([a-z_]+)$", output, re.M))
+    if core != {"binary", "bytes"} or exports != {"packet_reader"}:
+        raise ValueError(f"Unexpected mixed client graph. Core {core}, sample {exports}")
+    print("Verified the mixed graph includes only binary, bytes and wire", flush=True)
+    verify(clone)
+    locked_build(clone)
+
+
 def external(root):
     """Exercise the public commands with an independently versioned module."""
     manifest = Path(__file__).resolve().parents[1] / "init/examples/sample_data/rattle-package.json"
@@ -81,14 +132,7 @@ def external(root):
         print("Checking local ZIP and catalog", flush=True)
     module = None
     for key, name, crate, other, caller in (
-        ("wire", "sender", "packet_reader", "text_reader", """
-#[total]
-pub fn frame_size(high: u8, middle: u8, low: u8) -> u32
-    ensures size { result ≡ high * 65536 + middle * 256 + low + 3 }
-{
-    read_u24_be(high, middle, low) + 3
-}
-"""),
+        ("wire", "sender", "packet_reader", "text_reader", FRAME_SIZE),
         ("text", "decimal", "text_reader", "packet_reader", """
 #[total]
 pub fn digit(byte: u8) -> (u8, bool)
@@ -182,7 +226,8 @@ def main():
     for name, libs in (
         ("packet", ("binary",)),
         ("vectors", ("linear",)),
-        ("combined", ("binary", "linear", "spans", "bytes", "math")),
+        ("digits", ("ascii",)),
+        ("combined", ("ascii", "binary", "linear", "spans", "bytes", "math")),
         ("identity_wrong", ()),
         ("broken", ("bytes",)),
     ):
@@ -209,6 +254,7 @@ def main():
             expected = ("port", "returns-clause-wire")
         verify(app, f"//{name}:{name}", expected)
     external(root)
+    mixed(root)
 
 
 if __name__ == "__main__":

@@ -8,7 +8,7 @@ import sys
 from typing import NamedTuple
 
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 
 def version_flag(parser: argparse.ArgumentParser) -> None:
@@ -47,8 +47,8 @@ _GUIDE = (
 
 # One reviewed source archive, independently selectable Bazel targets.
 # Bump the revision and checksum together after the Core verification run.
-CORE_VERSION = "0.1.0"
-CORE_SHA256 = "322c1cbb7606de90dec6f8cd5158f713c3e6b6c4832065e3f16f61c2567eb514"
+CORE_VERSION = "0.2.0"
+CORE_SHA256 = "6046e01d4efeeabf5bd38f8178f42a146f124529d7e615aabcec6f14aa5064d1"
 CORE_URL = (f"https://github.com/rattle-stack/core/releases/download/v{CORE_VERSION}/"
             f"rattlestack-core-{CORE_VERSION}.zip")
 
@@ -61,8 +61,20 @@ class Library(NamedTuple):
 
 
 LIBRARIES = {
+    "ascii": Library(
+        "Parse decimal and hexadecimal digits with checked decimal accumulation",
+        "use stack_ascii::push_decimal_u32;",
+        """/// Consume a digit or preserve the previous length on invalid input or overflow.
+#[total]
+pub fn extend_length(prefix: u32, byte: u8) -> (u32, bool)
+    ensures preserved { result.1 ≡ false → result.0 ≡ prefix }
+    ensures exact { result.1 ≡ true → result.0 + 48 ≡ prefix * 10 + byte }
+{
+    push_decimal_u32(prefix, byte)
+}""",
+    ),
     "binary": Library(
-        "Read checked big- and little-endian words from byte slices",
+        "Read checked 16-bit and 32-bit words in both byte orders",
         "use stack_binary::read_u16_be;",
         """/// Read a big-endian length at the front of a packet.
 #[total]
@@ -423,6 +435,8 @@ def main(argv: list[str] | None = None) -> int:
         unknown = sorted(set(libraries) - set(LIBRARIES))
         if unknown:
             parser.error(f"unknown Core libraries {', '.join(unknown)}. Use --list.")
+        if any(args.name == f"stack_{lib}" for lib in libraries):
+            parser.error("Project name conflicts with a selected Core crate.")
         files = _files(args.name, command, args.vscode, libraries)
 
     try:

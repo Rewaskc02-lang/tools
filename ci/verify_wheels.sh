@@ -8,10 +8,13 @@ python -m pip install --no-index --no-deps "$wheels"/rattle_init-*.whl
 (
   cd "$RUNNER_TEMP"
   rattle-pack --version
+  rattle-stack --version
   rattle-init init_only
   cd init_only
   rattle-add binary --dry-run
   rattle-add binary
+  rattle-stack why bytes --json
+  rattle-stack doctor --project . --json
   rattle-add --check --json
   rattle-lock --check --json
   rattle-check --dry-run --json

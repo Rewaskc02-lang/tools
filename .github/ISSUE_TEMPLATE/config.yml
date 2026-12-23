@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Package author guide
+    url: https://github.com/rattle-stack/tools/blob/main/init/PACKAGES.md
+    about: Build a source archive and catalog, then test them in a separate project.
+  - name: RattleStack Core
+    url: https://github.com/rattle-stack/core/issues/new/choose
+    about: Report unexpected library behavior or a missing contract guarantee in Core.

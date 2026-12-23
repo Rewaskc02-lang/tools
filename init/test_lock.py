@@ -65,8 +65,9 @@ class LockTests(unittest.TestCase):
 
     def test_pins_remain_valid_if_bundled_version_changes(self):
         self.cli(init, "app", "--with", "linear")
+        original_version = init.CORE_VERSION
         with patch.object(init, "CORE_VERSION", "9.9.9"), patch.object(init, "CORE_SHA256", "0" * 64):
-            self.assertEqual(lock.check_project(Path("app"))["version"], "0.1.0")
+            self.assertEqual(lock.check_project(Path("app"))["version"], original_version)
             self.cli(add, "--project", "app", "binary", fail=True)
 
     def test_user_source_edits_are_not_dependency_drift(self):

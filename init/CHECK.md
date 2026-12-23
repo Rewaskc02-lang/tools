@@ -59,8 +59,9 @@ letter, digit or underscore. Repository aliases and patterns such as
 
 In a generated project, `rattle.lock` records the RattleStack dependency
 configuration. When this file is present, even an ordinary `rattle-check`
-validates the configuration and any vendored files it records before
-running Bazel. A stale lock or a dangling link stops the build. Projects
+validates all selected modules and any vendored files before running
+Bazel. A stale lock, a dangling link or an unfinished package edit stops
+the build. See [how to resume an edit](PACKAGES.md#selection-and-recovery). Projects
 without `rattle.lock` keep the usual build behavior. An explicit
 `--target` changes the target to build. The exact root `MODULE.bazel`
 and `BUILD.bazel` checks still apply when a project has a generated lock.
@@ -81,6 +82,11 @@ Bazel to check dependency resolution against its lock using
 [`--lockfile_mode=error`](https://bazel.build/external/lockfile).
 Locked mode never creates a missing lock file. Bazel can still fetch
 dependencies, so a locked build can need network access.
+
+After a locked build the wrapper compares both files byte for byte with
+their pre-build digests. A changed, missing or linked lock makes the
+check fail, even if Bazel returned zero. Review the change before
+accepting a new resolution. The wrapper leaves both files in place.
 
 Local lock failures return status 2 with `status` set to `setup_error`
 and `bazel_exit_code` set to null in JSON. Once Bazel starts, its exit
@@ -105,7 +111,7 @@ The `rattle-check/1` object includes the following fields.
 | --- | --- |
 | `status` | `passed` or `failed` for a finished build, `dry_run` for a preview, `setup_error` for bad arguments, local lock errors, missing tools or launch errors |
 | `target`, `command` | Selected label and the argument list. An unresolved target is null and an unavailable command is an empty list. |
-| `exit_code` | Process exit status. A preview returns 0. Setup errors return 2. A child killed by a signal returns 128 plus the signal number. |
+| `exit_code` | Process exit status. A preview returns 0. Setup errors and lock changes after a successful Bazel invocation return 2. A child killed by a signal returns 128 plus the signal number. |
 | `bazel_exit_code` | Original child return code, negative for a signal or null when no build ran |
 | `error` | Setup error message or null |
 | `parser` | `rattle-goals` after successful parsing, otherwise null |

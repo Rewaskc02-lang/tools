@@ -2,7 +2,8 @@
 
 from contextlib import contextmanager
 from dataclasses import dataclass
-from hashlib import file_digest, sha256
+from hashlib import sha256
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -27,16 +28,37 @@ _DEVICE = re.compile(r"(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?", re.I)
 _HOST = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
 
 
+def _reviewed_core(version: str) -> dict | None:
+    # Retain the original release's exact reachable graph checks after a
+    # bundle upgrade. Never derive historical entries from today's exports.
+    if version == "0.1.0":
+        edges = {"binary": ["bytes"], "bytes": [], "linear": ["math"], "math": [], "spans": []}
+        return {
+            "url": "https://github.com/rattle-stack/core/releases/download/v0.1.0/rattlestack-core-0.1.0.zip",
+            "sha256": "322c1cbb7606de90dec6f8cd5158f713c3e6b6c4832065e3f16f61c2567eb514",
+            "strip_prefix": "rattlestack-core-0.1.0",
+            "libraries": {
+                key: {"label": f"@rattlestack_core//{key}:stack_{key}",
+                      "crate": f"stack_{key}", "uses": uses}
+                for key, uses in edges.items()
+            },
+        }
+    if version == rattle_init.CORE_VERSION:
+        return rattle_init._core_package(tuple(rattle_init.LIBRARIES))
+    return None
+
+
 @contextmanager
 def _regular(path: Path, limit: int):
     """Open the explicit input only. Check type and size before reading."""
     info = path.lstat()
-    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > limit:
+    if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > limit
+            or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
         raise ValueError(f"Expected a regular file with one link up to {limit} bytes at {path}.")
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     with os.fdopen(os.open(path, flags | getattr(os, "O_BINARY", 0)), "rb") as stream:
         opened = os.fstat(stream.fileno())
-        if not os.path.samestat(info, opened) or opened.st_size > limit:
+        if not os.path.samestat(info, opened) or opened.st_nlink != 1 or opened.st_size > limit:
             raise ValueError(f"Input changed while reading {path}.")
         yield stream
 
@@ -255,11 +277,13 @@ local_path_override(
         if not self.local:
             raise ValueError("Expected an adjacent ZIP.")
         archive = path.parent / self.url[2:]
-        with _regular(archive, 64 * 1024 * 1024) as stream:
-            if file_digest(stream, "sha256").hexdigest() != self.sha256:
-                raise ValueError("The adjacent ZIP does not match the catalog SHA-256.")
-            stream.seek(0)
-            sources = _check_zip(stream, self.strip_prefix, self.files)
+        limit = 64 * 1024 * 1024
+        with _regular(archive, limit) as stream:
+            payload = stream.read(limit + 1)
+        if len(payload) > limit or sha256(payload).hexdigest() != self.sha256:
+            raise ValueError("The adjacent ZIP does not match the catalog SHA-256.")
+        # Parse exactly the bytes we hashed, even if the author replaces the ZIP.
+        sources = _check_zip(BytesIO(payload), self.strip_prefix, self.files)
         require_layout(sources, (lib.label for lib in self.libraries.values()))
         check_module(sources["MODULE.bazel"], self.module, self.version)
         return sources
@@ -362,8 +386,8 @@ def parse_catalog(data: dict) -> Catalog:
     _sha(data["sha256"], "sha256")
     prefix = safe_member(data["strip_prefix"])
     libraries = _exports(data["libraries"], module)
-    if core and version == rattle_init.CORE_VERSION:
-        known = rattle_init._core_package(tuple(rattle_init.LIBRARIES))
+    known = _reviewed_core(version) if core else None
+    if known is not None:
         if (any(data[k] != known[k] for k in ("url", "sha256", "strip_prefix"))
                 or any(item != known["libraries"].get(k) for k, item in data["libraries"].items())):
             raise ValueError("The supplied Core pin or dependency graph differs from the bundled release.")

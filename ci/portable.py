@@ -17,7 +17,8 @@ MANIFEST = ROOT / "init/examples/sample_data/rattle-package.json"
 def check(wheel_dir: Path):
     root = Path(tempfile.mkdtemp(prefix="rs-test-"))
     environment = root / "env"
-    venv.create(environment, with_pip=True)
+    # Match python -m venv. Copying a relocatable POSIX launcher can lose its stdlib.
+    venv.create(environment, with_pip=True, symlinks=sys.platform != "win32")
     scripts = environment / ("Scripts" if sys.platform == "win32" else "bin")
     suffix = ".exe" if sys.platform == "win32" else ""
     wheel, = wheel_dir.glob("rattle_init-*.whl")
@@ -29,6 +30,9 @@ def check(wheel_dir: Path):
         if p.returncode != status:
             raise ValueError(f"{cmd} returned {p.returncode}. {p.stdout} {p.stderr}")
         return p.stdout
+
+    if run("rattle-stack", "--version").split()[-1] != run("rattle-init", "--version").split()[-1]:
+        raise ValueError("Inconsistent package entry points")
 
     # These intentionally include a space and a non-ASCII character.
     dist = root / "café exports"
@@ -60,7 +64,26 @@ def check(wheel_dir: Path):
     report = json.loads(run("rattle-lock", "--project", "app", "--json"))
     if report["closure"] != ["binary", "bytes", "linear", "math"]:
         raise ValueError(report)
-    print("Verified relocation, vendored drift and dependency selection", sys.platform, sys.version)
+    run("rattle-init", "receiver", "--with", "binary")
+    app = root / "receiver"
+    command = ("rattle-add", "--project", app, "--catalog", catalog, "wire", "--json")
+    files = ("MODULE.bazel", "BUILD.bazel", "rattle.lock", "src/lib.rt", "proofs/Lib.antt")
+    before = {name: (app / name).read_bytes() for name in files}
+    preview = json.loads(run(*command, "--dry-run"))
+    if preview["status"] != "dry_run" or any((app / n).read_bytes() != before[n] for n in files):
+        raise ValueError("The catalog preview changed the client")
+    applied = json.loads(run(*command, "--apply"))
+    if applied != dict(preview, status="applied") or any((app / n).read_bytes() != before[n] for n in files[-2:]):
+        raise ValueError(applied)
+    clone = root / "client copy"
+    shutil.copytree(app, clone)
+    dist.rename(root / "archived release")
+    result = json.loads(run("rattle-lock", "--check", "--json", cwd=clone))
+    if (result["closure"] != ["rattlestack_core:binary", "rattlestack_core:bytes", "sample_data:wire"]
+            or result["vendored_files"] != len(planned["files"])):
+        raise ValueError(result)
+    run("rattle-check", "--dry-run", "--json", cwd=clone)
+    print("Verified relocation, vendor integrity and mixed module selection", sys.platform, sys.version)
 
 
 if __name__ == "__main__":

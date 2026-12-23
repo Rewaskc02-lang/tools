@@ -180,6 +180,8 @@ def verify_vendor(root: Path, module: str, version: str, files: dict[str, str]) 
                         raise ValueError(f"Vendored sources for {folder} exceed 32 MiB.")
                     if sha256(data).hexdigest() != files[name]:
                         raise ValueError(f"Changed vendored file {folder}/{name}.")
+                    if name == "MODULE.bazel":
+                        check_module(data, module, version)
                     remaining.remove(name)
                 else:
                     raise ValueError(f"Unexpected vendored path {folder}/{name}.")

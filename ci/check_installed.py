@@ -19,8 +19,8 @@ for tool in ("contracts", "goals", "init"):
     commands = {e.name: e for e in pkg.entry_points if e.group == "console_scripts"}
     expected = {"rattle-" + tool}
     if tool == "init":
-        expected.update(("rattle-add", "rattle-check", "rattle-pack", "rattle-lock"))
-        for helper in ("rattle_catalog.py", "rattle_vendor.py"):
+        expected.update(("rattle-add", "rattle-check", "rattle-pack", "rattle-lock", "rattle-stack"))
+        for helper in ("rattle_catalog.py", "rattle_vendor.py", "rattle_publish.py", "rattle_inspect.py", "rattle_doctor.py"):
             assert pkg.locate_file(helper).read_bytes() == (folder / helper).read_bytes()
     assert commands.keys() == expected
     for name, command in commands.items():

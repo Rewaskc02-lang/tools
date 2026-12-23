@@ -28,6 +28,8 @@ jobs:
           python -m pip wheel --no-deps ./goals ./contracts ./init -w "$RUNNER_TEMP/wheels"
           python -m pip install --no-index --no-deps "$RUNNER_TEMP"/wheels/*.whl
           python ci/check_installed.py
+          rattle-stack doctor --json
+          rattle-stack prepare init/examples/sample_data/rattle-package.json --source https://github.com/rattle-stack/tools --author RattleStack --license Apache-2.0 --prefix sample --out "$RUNNER_TEMP/submission"
           rattle-pack init/examples/sample_data/rattle-package.json --out "$RUNNER_TEMP/sample-data"
           rattle-add --catalog "$RUNNER_TEMP/sample-data/catalog.json" --list --json
           rattle-add --catalog "$RUNNER_TEMP/sample-data/catalog.json" --print wire --json
@@ -41,6 +43,8 @@ jobs:
           rattle-contracts list demo/src/lib.rt --public --json
           rattle-init telemetry --with binary --with linear --vscode
           cd telemetry
+          rattle-stack why bytes --json
+          rattle-stack doctor --project . --json
           rattle-contracts list --whole-file --public src/lib.rt
           rattle-add --check --json
           rattle-add spans

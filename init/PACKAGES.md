@@ -4,12 +4,12 @@ A package author shares two files. The **catalog** tells the client which
 targets exist and how to verify the **source archive**. One version can
 contain several independently selectable libraries.
 
-[Example manifest](examples/sample_data/rattle-package.json) · [Use the published example](README.md#try-an-external-package) · [Check a locked build](CHECK.md#check-locked-dependencies)
+[Example manifest](examples/sample_data/rattle-package.json) · [Add a second module](#add-a-second-module) · [Use the published example](README.md#try-an-external-package) · [Check a locked build](CHECK.md#check-locked-dependencies)
 
 ## Package a local library
 
-Install `rattle-init==0.3.0` in a Python 3.11+ virtual environment. From the
-Tools checkout, try the public fixture. Use a fresh output directory.
+In a Python 3.11+ virtual environment, run `python3 -m pip install ./init`
+from the Tools checkout. Try the public fixture with a fresh output directory.
 
 ```sh
 rattle-pack init/examples/sample_data/rattle-package.json --list
@@ -143,6 +143,85 @@ An archive pin detects a change relative to the catalog. Someone who can
 replace both can change both hashes. Inspect the package's sources, build
 rules and provenance before running a build. Rattle is a research preview.
 
+## Add a second module
+
+Suppose a packet client already uses the 16-bit Core reader. Add a
+24-bit reader from the local release you [packed above](#package-a-local-library).
+These steps use only the generated project and the reviewed catalog and ZIP.
+
+```sh
+rattle-init receiver --with binary
+rattle-add --project receiver --catalog sample-release/catalog.json --dry-run wire
+rattle-add --project receiver --catalog sample-release/catalog.json --apply wire
+rattle-lock --project receiver --catalog sample-release/catalog.json
+```
+
+Review the preview before applying. It shows the exact Bazel and lock
+diffs, any new Git attributes and the paths of all verified vendor files.
+The edit leaves the Core HTTPS pin, your source, proofs, README and
+`MODULE.bazel.lock` untouched. The root target now has two direct labels.
+
+| Direct selection | Label | Additional target |
+| --- | --- | --- |
+| `rattlestack_core:binary` | `@rattlestack_core//binary:stack_binary` | `@rattlestack_core//bytes:stack_bytes` |
+| `sample_data:wire` | `@sample_data//codec/wire:packet_reader` | None |
+
+The vendored source tree includes both Sample Data exports, along with
+their license and notices. Only `wire` is selected. To use both readers,
+add this import at the top of `receiver/src/lib.rt`.
+
+```rust
+use packet_reader::read_u24_be;
+```
+
+Keep the generated `packet_length` function and append this second function.
+
+```rust
+#[total]
+pub fn frame_size(high: u8, middle: u8, low: u8) -> u32
+    ensures size { result ≡ high * 65536 + middle * 256 + low + 3 }
+{
+    read_u24_be(high, middle, low) + 3
+}
+```
+
+On a [trusted Linux toolchain](README.md#check-the-example-on-linux),
+run `rattle-check` from `receiver/` to build both readers. Review and commit
+both lockfiles, the generated build files, source, proofs, `.gitattributes`
+and `vendor/`. In a fresh checkout run `rattle-lock --check`, then
+`rattle-check --locked`. The checkout needs neither the original catalog
+nor the local ZIP. Bazel may still fetch Core and toolchain dependencies.
+
+### Selection and recovery
+
+- Supply one catalog per edit. Repeat a command to add more exports from
+  that exact release. An unchanged selection writes nothing. Adding several
+  names in one command selects only those labels and records their declared
+  dependencies. Each catalog's `uses` names belong to that module.
+- A second module can reuse a selection key. Qualify it as `MODULE:LIBRARY`
+  when the name also appears in another locked module. For example, use
+  `sample_data:wire`. Two reachable crates with the same name cannot be
+  linked together. The tool prints qualified suggestions for colliding
+  example symbols.
+- To add bundled Core to a generated catalog project, omit `--catalog` and
+  preview with `rattle-add --project sender --dry-run binary`. Apply with
+  `rattle-add --project sender --apply binary`. The original shorthand
+  `rattle-add binary` remains available for Core-only projects.
+- Adding never upgrades a pin. A version, digest, source or previously locked
+  export mismatch stops the edit. Review the two releases separately. A
+  customized build can use [manual snippets](#use-a-catalog-in-an-existing-project).
+- The first vendored package adds `vendor/** -text` to a new
+  `.gitattributes`. If that file already exists, review it and put this
+  rule last yourself. The edit leaves existing attributes and sibling
+  vendor trees intact.
+- Apply stages new sources, writes a temporary `.rattle-add.pending`
+  receipt and commits the package lock last. A failed write rolls back
+  changes while the affected paths still have the expected contents.
+  If a process stops abruptly, inspect the files and repeat the same edit
+  with the same catalog and selections. The receipt prevents a build or
+  a different edit from accepting a partial change. Keep temporary
+  `.rattle-add-*` directories out of version control.
+
 ## Use a catalog in an existing project
 
 ```sh
@@ -156,11 +235,11 @@ For a local ZIP this manual snippet uses the validated file's absolute URI.
 Use an HTTPS pin when sharing the snippet, or generate a new project for
 the portable vendor layout.
 
-The external catalog modes of `rattle-add` are read-only. They never fall
-back to bundled Core or rewrite custom build files. The ordinary
-`rattle-add NAME` edit command manages only the generated Core layout.
-A project generated with `--catalog` selects one catalog and can use
-several `--with` options. There is no registry lookup or version solver.
+Both `--catalog FILE --list` and `--catalog FILE --print` remain read-only.
+They inspect only the selected catalog. To edit a generated project with
+an external catalog, explicitly provide `--project DIR` and either
+`--dry-run` or `--apply`. The local commands never contact a registry
+or choose a new version.
 
 ## Catalog format
 
@@ -207,10 +286,18 @@ package it also records the entire vendored file inventory. A project
 without selected packages has an empty direct list and a null package.
 Keep the file in version control along with the generated build files.
 
+Projects with zero or one package keep the original `rattle-lock/1` format.
+Adding the second package migrates to `rattle-lock/2`. Its `packages` array
+contains the existing catalog snapshot and each additional snapshot in
+module-name order. The sorted `direct` entries use `MODULE:LIBRARY`.
+The previous package object keeps its bytes, including the pinned archive
+digest. Either order of adding the same two releases yields the same lock.
+
 `rattle-lock` checks for missing, extra and changed vendored inputs and
 compares the declared labels and pins with the generated Bazel files.
 It does not hash your application code. Pass `--catalog` to compare the
-selected package with a newly supplied catalog. A disagreement returns
+selected package with a newly supplied catalog. Repeat `--catalog FILE` for
+different modules to compare them in one command. A disagreement returns
 status 2 and preserves your current pin. A fresh build of a trusted
 project produces Bazel's separate `MODULE.bazel.lock`. Commit that file
 and use `rattle-check --locked` in CI. [Bazel's lockfile documentation](https://bazel.build/external/lockfile)
@@ -231,7 +318,16 @@ write problem. The tool refuses changes to a manually customized lock.
 For scripted workflows, `rattle-add --catalog FILE --print wire --json`
 returns one `module_bazel` string, `deps` for direct labels, the full
 declared `closure`, `imports`, `qualified` references and `sha256_checked`.
-`rattle-lock --json` includes the direct and transitive selections,
-the number of verified local files and whether a supplied catalog was
-compared. A matching lock does not establish a successful proof or
-verify the compiler binary.
+
+Explicit edits accept `--json` with `--dry-run` or `--apply`. The
+`rattle-add-edit/1` result reports `dry_run`, `applied`, `unchanged` or
+`error`. Successful results include `requested`, the resulting module's
+`direct` and `closure`, its pin and `deps`, suggested `imports` and
+`qualified` names, a `diff` for managed text files and all `changed_files`.
+
+`rattle-lock --json` includes direct and transitive selections, the
+number of verified local files and whether a supplied catalog was
+compared. Multiple modules use `rattle-lock-check/2` with qualified
+`direct` and `closure` names and one report per module in `packages`.
+Single-module results retain `rattle-lock-check/1`. A matching lock does
+not establish a successful proof or verify the compiler binary.

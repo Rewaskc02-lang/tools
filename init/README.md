@@ -1,17 +1,38 @@
 # Rattle Init
 
 Create a [Rattle](https://github.com/anthropics/rattle) library, package it
-for other developers and check a locked build. Each project can select
-[Core libraries](https://github.com/rattle-stack/core/tree/v0.1.0) or
-exports from one independent catalog. One Python package installs five commands.
+for other developers and check a locked build. Use
+[Core libraries](https://github.com/rattle-stack/core/tree/v0.2.0) and
+independently versioned packages in the same project.
 
 | Command | What it does |
 | --- | --- |
+| `rattle-stack` | Searches the registry, shows a release and previews or applies a package selection |
 | `rattle-init` | Creates a new project with a working example, contracts and the automatic AnTT tactic |
-| `rattle-add` | Adds selected Core targets to a generated project or prints snippets for a custom one |
+| `rattle-add` | Adds Core or catalog targets to a generated project or prints snippets for a custom one |
 | `rattle-pack` | Packages listed source files into a reproducible ZIP and a catalog for other developers |
 | `rattle-lock` | Checks project pins and vendored files and shows the selected dependency tree |
 | `rattle-check` | Runs a real Bazel build and reports the result, with optional JSON diagnostics |
+
+## Find a library
+
+[Browse the registry](https://rattle-stack.github.io/registry/) · [CLI guide](https://github.com/rattle-stack/tools/blob/main/init/REGISTRY.md) · [Publish a package](https://github.com/rattle-stack/tools/blob/main/init/PUBLISH.md) · [Diagnose setup](https://github.com/rattle-stack/tools/blob/main/init/DOCTOR.md)
+
+```sh
+python3 -m pip install "rattle-init==0.4.0"
+rattle-stack doctor
+rattle-stack search packet
+rattle-stack show core-binary
+rattle-stack new headers --with core-binary@0.2.0
+cd headers
+rattle-stack why bytes
+rattle-stack add sample-wire@1.0.0 --dry-run
+```
+
+Check the publisher and proposed changes, then use `--apply` in place of
+`--dry-run`. Run `rattle-stack audit` to compare locked releases with
+the registry. It reports withdrawals and changed pins without updating
+your project. Use the direct commands below to work without registry access.
 
 ## Create a library
 
@@ -19,7 +40,7 @@ Use Python 3.11+ in a virtual environment. The commands below run without
 a compiler and need no network access after installation.
 
 ```sh
-python3 -m pip install "rattle-init==0.3.0"
+python3 -m pip install "rattle-init==0.4.0"
 rattle-init --list
 rattle-init packets --with binary --vscode
 cd packets
@@ -78,12 +99,42 @@ local ZIP instead carries a verified copy of the package in `vendor/`.
 The [package guide](https://github.com/rattle-stack/tools/blob/main/init/PACKAGES.md)
 covers creating your own catalog, local distribution and custom build files.
 
+## Use two packages together
+
+Start a new client with the 16-bit Core reader and add the 24-bit reader
+from the reviewed `sample.json` above.
+
+```sh
+rattle-init receiver --with binary
+rattle-add --project receiver --catalog sample.json --dry-run wire
+rattle-add --project receiver --catalog sample.json --apply wire
+rattle-lock --project receiver
+```
+
+The preview shows the proposed files and dependency changes. Applying it
+preserves the Core pin, application source and proofs. The new build has
+two direct dependencies. Core's `binary` also needs `bytes`.
+
+```text
+//:receiver
+  rattlestack_core 0.2.0
+    binary  @rattlestack_core//binary:stack_binary
+      bytes  @rattlestack_core//bytes:stack_bytes
+  sample_data 1.0.0
+    wire  @sample_data//codec/wire:packet_reader
+```
+
+To exercise both APIs, put the `packet_reader` import from the example
+above alongside the existing import in `receiver/src/lib.rt` and append
+the `frame_size` function. The [mixed-package walkthrough](https://github.com/rattle-stack/tools/blob/main/init/PACKAGES.md#add-a-second-module)
+uses an adjacent ZIP, so the client can travel without its original catalog.
+
 ## Lock dependencies
 
 `rattle-lock` prints direct and transitive targets. `rattle-lock --check`
 checks the generated Bazel declarations and the contents of any vendored
-package without launching Bazel. `rattle-lock --catalog FILE` also compares
-your selection with an author's local catalog. The lock stays valid
+package without launching Bazel. Repeat `rattle-lock --catalog FILE` with
+each module's catalog to compare its pin and reachable exports. The lock stays valid
 when a newer package version appears elsewhere.
 
 Commit `rattle.lock`, the generated Bazel files and any `vendor/` sources
@@ -99,11 +150,12 @@ Repeat `--with` at creation time to include multiple examples. For instance,
 
 | Library | What the example does | Also builds |
 | --- | --- | --- |
-| [binary](https://github.com/rattle-stack/core/tree/v0.1.0/binary) | Read a packet length from a byte slice | bytes |
-| [bytes](https://github.com/rattle-stack/core/tree/v0.1.0/bytes) | Combine two bytes into a port number | — |
-| [linear](https://github.com/rattle-stack/core/tree/v0.1.0/linear) | Normalize a 2D direction with a zero fallback | math |
-| [math](https://github.com/rattle-stack/core/tree/v0.1.0/math) | Calculate the reciprocal square root of a squared length | — |
-| [spans](https://github.com/rattle-stack/core/tree/v0.1.0/spans) | Reserve a four-byte header if it fits | — |
+| [ascii](https://github.com/rattle-stack/core/tree/v0.2.0/ascii) | Append a digit while checking for overflow | — |
+| [binary](https://github.com/rattle-stack/core/tree/v0.2.0/binary) | Read a packet length from a byte slice | bytes |
+| [bytes](https://github.com/rattle-stack/core/tree/v0.2.0/bytes) | Combine two bytes into a port number | — |
+| [linear](https://github.com/rattle-stack/core/tree/v0.2.0/linear) | Normalize a 2D direction with a zero fallback | math |
+| [math](https://github.com/rattle-stack/core/tree/v0.2.0/math) | Calculate the reciprocal square root of a squared length | — |
+| [spans](https://github.com/rattle-stack/core/tree/v0.2.0/spans) | Reserve a four-byte header if it fits | — |
 
 From inside `packets/`, preview and add another target.
 
@@ -119,13 +171,13 @@ Repeated selections are harmless. The original source, proofs and README
 are left alone. From outside the project, use `rattle-add --project packets spans`.
 
 The first selected target pins the
-[Core 0.1.0 source ZIP](https://github.com/rattle-stack/core/releases/tag/v0.1.0)
+[Core 0.2.0 source ZIP](https://github.com/rattle-stack/core/releases/tag/v0.2.0)
 and its SHA-256 digest in the root module. Bazel downloads the archive
 on first use and builds the targets you selected plus their dependencies.
 Commit the generated module files and Bazel lock file with your project.
 `--check` inspects the local configuration only. `--list --json` reports the
 bundled catalog, including versions, labels, dependencies and the checksum.
-Use `--version` with any of the five commands to check the installed CLI
+Use `--version` with any command to check the installed CLI
 version. A project that fails `rattle-add --check --json` yields an
 `error` field and exit status 2.
 
@@ -147,7 +199,7 @@ Use a **trusted** project. Bazel can execute build rules, fetch dependencies
 and write outputs. The compiler is a separate installation. Use x86-64
 Linux with AVX2, GCC, Bazel 9.3.1, at least 16 GiB of RAM and a built
 toolchain, such as the one in the
-[Core development container](https://github.com/rattle-stack/core/tree/v0.1.0/.devcontainer).
+[Core development container](https://github.com/rattle-stack/core/tree/v0.2.0/.devcontainer).
 The proof template follows
 [Rattle revision 3237c1496](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56).
 
