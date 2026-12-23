@@ -307,6 +307,13 @@ class Edit:
             sources = spec.local_sources(path) if spec.local else None
         direct = sorted(set(previous.direct if previous else ()) | set(requested))
         item = LockedPackage.parse(spec.snapshot(direct, sources), direct)
+        return cls.prepare(root, identity, current, item, requested, sources if not previous else None)
+
+    @classmethod
+    def prepare(cls, root: Path, identity, current: Project, item: LockedPackage,
+                requested: tuple[str, ...], sources, *, operation="add"):
+        """Build one guarded edit for both additive installs and reviewed version changes."""
+        spec = item.spec
         packages = {p.spec.module: p for p in current.packages}
         packages[spec.module] = item
         project = Project(current.name, tuple(packages[k] for k in sorted(packages)))
@@ -314,11 +321,11 @@ class Edit:
         # A receipt contains no supplied paths or executable data. An abrupt stop
         # can only be resumed with this same exact selection and resulting lock.
         request = json.dumps([spec.module, requested, after["rattle.lock"]]).encode("utf-8")
-        receipt = "rattle-add/1 " + sha256(request).hexdigest() + "\n"
+        receipt = f"rattle-{operation}/1 " + sha256(request).hexdigest() + "\n"
         resuming = _exists(root, PENDING)
         if resuming and _read(root / PENDING) != receipt:
             raise ValueError("A different package edit is unfinished. Repeat the original "
-                             "rattle-add command with the same catalog and selection.")
+                             "add, upgrade or rollback command with the same catalog and selection.")
         before = {}
         expected = {**current.bazel_files(), "rattle.lock": current.lock_text()}
         for name, original in expected.items():
@@ -331,8 +338,9 @@ class Edit:
             if "\r\n" in text:
                 after[name] = after[name].replace("\n", "\r\n")
         vendor = None
-        if sources is not None and not previous:
-            vendor = _vendor_destination(root, item.spec, resuming)
+        if sources is not None:
+            # An explicit version switch may reuse an older tree after checking every byte.
+            vendor = _vendor_destination(root, item.spec, resuming or operation != "add")
             attrs = ".gitattributes"
             if _exists(root, attrs):
                 if _lf(_read(root / attrs)).rstrip().split("\n")[-1] != "vendor/** -text":

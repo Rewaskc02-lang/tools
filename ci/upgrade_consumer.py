@@ -101,7 +101,7 @@ def prepare(root):
     (repaired / "BUILD.bazel").write_bytes(build.replace(b'name = "caller"', b'name = "repaired"'))
 
     before = snapshot(root)
-    output = run(original, "rattle-stack", "preview", previous, candidate, "--json")
+    output = run(original, "rattle-stack", "preview", previous, candidate, "--project", ".", "--json")
     if snapshot(root) != before:
         raise RuntimeError("The preview modified an input or consumer.")
     report = json.loads(output)
@@ -112,25 +112,34 @@ def prepare(root):
         if any(report[side][key] != info[key] for key in ("version", "sha256")):
             raise ValueError(f"Preview does not describe the {side} release.")
     edits = report["functions"]["changes"]
+    if {"name": "reserve", "line": 7} not in report["caller"]["mentions"]:
+        raise ValueError("Missing reference to the reviewed call in src/lib.rt")
     if (len(edits) != 1 or edits[0]["name"] != "reserve" or edits[0]["kind"] != "modified"
             or edits[0]["fields"] != ["requires", "ensures"]):
         raise ValueError(f"Expected changed requirements and guarantees for reserve, got {edits}")
     (root / "preview.json").write_text(output, encoding="utf-8", newline="")
     print("Preview found changed requires and ensures for reserve. Both projects stayed unchanged.", flush=True)
-    return original, revised, candidate
+    return original, revised, previous, candidate
 
 
-def exercise(root, original, revised, candidate):
+def switch(workspace, action, catalog):
+    command = ["rattle-stack", action, "--catalog", catalog, "--json"]
+    dry = json.loads(run(workspace, *command, "--dry-run"))
+    expected = dict(dry, status="applied")
+    result = json.loads(run(workspace, *command, "--expect-plan", dry["plan_sha256"], "--apply"))
+    if result != expected:
+        raise ValueError(f"{action} differs from its plan")
+    check_pin(workspace, catalog)
+
+
+def exercise(root, original, revised, previous, candidate):
     # Reuse the cold proof cache at one absolute workspace path. Both generated
     # clients and both releases remain available separately for inspection.
     workspace = root / "caller"
     shutil.copytree(original, workspace)
     print("1.0.0  Prove the caller returns exactly 6.", flush=True)
     verify(workspace)
-    shutil.copytree(revised / "vendor" / f"{MODULE}-2.0.0", workspace / "vendor" / f"{MODULE}-2.0.0")
-    for name in ("MODULE.bazel", "rattle.lock"):
-        shutil.copyfile(revised / name, workspace / name)
-    check_pin(workspace, candidate)
+    switch(workspace, "upgrade", candidate)
     if (workspace / "src/lib.rt").read_bytes() != EXACT.encode():
         raise RuntimeError("The caller changed during the release switch.")
     print("2.0.0  The same call is allowed, but its guarantee also permits 7.", flush=True)
@@ -138,6 +147,12 @@ def exercise(root, original, revised, candidate):
     shutil.copytree(revised / "repaired", workspace / "repaired")
     print("2.0.0  Cap the result and prove the original exact guarantee again.", flush=True)
     verify(workspace, target="//repaired:repaired")
+    switch(workspace, "rollback", previous)
+    for name in ("rattle.lock", "MODULE.bazel", "BUILD.bazel", "src/lib.rt", "proofs/Lib.antt"):
+        if (workspace / name).read_bytes() != (original / name).read_bytes():
+            raise RuntimeError(f"Rollback changed {name}")
+    verify(workspace)
+    print("Verified the original caller after rolling back the dependency.")
 
 
 def main():
