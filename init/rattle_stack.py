@@ -2,6 +2,7 @@
 
 import argparse
 from contextlib import ExitStack
+from difflib import SequenceMatcher
 from hashlib import sha256
 from http.client import HTTPException
 import json
@@ -115,7 +116,16 @@ def lookup(items, selector):
     matches = [items[key]] if key in items else [row for row in items.values() if row["name"] == key]
     if len(matches) != 1:
         if not matches:
-            raise ValueError(f"Unknown listing {key}. Try rattle-stack search.")
+            ranked = []
+            for row in items.values():
+                id_score = SequenceMatcher(None, key, row["id"]).ratio()
+                name_score = SequenceMatcher(None, key, row["name"]).ratio()
+                score = max(id_score, name_score)
+                if score >= 0.75:
+                    ranked.append((-score, -id_score, row["id"]))
+            suggestions = ", ".join(uid for _, _, uid in sorted(ranked)[:3])
+            hint = f"Did you mean: {suggestions}?" if suggestions else "Try rattle-stack search."
+            raise ValueError(f"Unknown listing {key}. {hint}")
         raise ValueError(f"Ambiguous listing {key}. Choose a full ID: " + ", ".join(r["id"] for r in matches))
     row = matches[0]
     if row["kind"] == "tool" and version and version != row["version"]:
