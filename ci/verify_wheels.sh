@@ -3,7 +3,7 @@
 set -euo pipefail
 wheels="$1"
 python3 -m venv "$RUNNER_TEMP/check-env"
-source "$RUNNER_TEMP/check-env/bin/activate"
+export PATH="$RUNNER_TEMP/check-env/bin:$PATH"
 python -m pip install --no-index --no-deps "$wheels"/rattle_init-*.whl
 (
   cd "$RUNNER_TEMP"
@@ -23,6 +23,18 @@ python -m pip install --no-index --no-deps "$wheels"/rattle_init-*.whl
 )
 python -m pip install --no-index --no-deps "$wheels"/*.whl
 python ci/check_installed.py
-python ci/machine_consumer.py
-python ci/upgrade_consumer.py
-python ci/native.py
+case "${2:-all}" in
+  libraries) python ci/native.py ;;
+  examples)
+    python ci/machine_consumer.py
+    python ci/upgrade_consumer.py
+    python ci/setup_consumer.py
+    ;;
+  all)
+    python ci/native.py
+    python ci/machine_consumer.py
+    python ci/upgrade_consumer.py
+    python ci/setup_consumer.py
+    ;;
+  *) echo "Unknown verification suite" >&2; exit 2 ;;
+esac

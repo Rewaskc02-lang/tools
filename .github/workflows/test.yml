@@ -109,6 +109,7 @@ jobs:
         run: |
           npm ci --ignore-scripts
           npm test
+          python3 -B test/test_vsix.py
           npx --yes --ignore-scripts --package=@vscode/vsce@4.1.1 vsce package --no-dependencies --out "$RUNNER_TEMP/rattle-antt.vsix"
           python3 ../ci/check_extension.py "$RUNNER_TEMP/rattle-antt.vsix"
       - name: Upload installable extension
@@ -121,6 +122,10 @@ jobs:
   native:
     needs: python
     if: github.event_name != 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [libraries, examples]
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -138,4 +143,4 @@ jobs:
           name: rattle-python-tools
           path: ${{ runner.temp }}/verified-wheels
       - name: Test packaged commands, selected dependencies and proof failures
-        run: bash ci/verify_wheels.sh "$RUNNER_TEMP/verified-wheels"
+        run: bash ci/verify_wheels.sh "$RUNNER_TEMP/verified-wheels" "${{ matrix.suite }}"

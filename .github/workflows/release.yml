@@ -43,6 +43,10 @@ jobs:
 
   verify:
     needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [libraries, examples]
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -63,7 +67,7 @@ jobs:
         env:
           # When an Init release includes a public example, build its HTTPS pin.
           RATTLE_SAMPLE_RELEASE: ${{ startsWith(github.event.release.tag_name, 'rattle-init-v') && contains(github.event.release.assets.*.name, 'catalog.json') && github.event.release.tag_name || '' }}
-        run: bash ci/verify_wheels.sh "$RUNNER_TEMP/verified-wheels"
+        run: bash ci/verify_wheels.sh "$RUNNER_TEMP/verified-wheels" "${{ matrix.suite }}"
 
   # One job per package. PyPI needs a distinct publisher setting for each new
   # project, so each package has its own environment.
