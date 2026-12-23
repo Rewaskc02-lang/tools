@@ -1,5 +1,6 @@
 """Mothlight Vault, a tiny terminal game with an intentional double-claim bug."""
 
+MACHINE_NAME = "reward_game"
 STATES = ("trail", "bridge", "vault", "claimed")
 EVENTS = ("left", "right", "claim", "restart")
 INITIAL = "trail"

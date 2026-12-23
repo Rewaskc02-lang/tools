@@ -1,0 +1,183 @@
+{
+  "machine": {
+    "schema": "rattle-machine/1",
+    "name": "reward_game",
+    "initial": "trail",
+    "states": [
+      "trail",
+      "bridge",
+      "vault",
+      "claimed"
+    ],
+    "events": [
+      "left",
+      "right",
+      "claim",
+      "restart"
+    ],
+    "effects": [
+      "none",
+      "coin"
+    ],
+    "transitions": [
+      {
+        "from": "trail",
+        "event": "left",
+        "to": "bridge",
+        "effect": "none"
+      },
+      {
+        "from": "trail",
+        "event": "right",
+        "to": "trail",
+        "effect": "none"
+      },
+      {
+        "from": "trail",
+        "event": "claim",
+        "to": "trail",
+        "effect": "none"
+      },
+      {
+        "from": "trail",
+        "event": "restart",
+        "to": "trail",
+        "effect": "none"
+      },
+      {
+        "from": "bridge",
+        "event": "left",
+        "to": "trail",
+        "effect": "none"
+      },
+      {
+        "from": "bridge",
+        "event": "right",
+        "to": "vault",
+        "effect": "none"
+      },
+      {
+        "from": "bridge",
+        "event": "claim",
+        "to": "bridge",
+        "effect": "none"
+      },
+      {
+        "from": "bridge",
+        "event": "restart",
+        "to": "trail",
+        "effect": "none"
+      },
+      {
+        "from": "vault",
+        "event": "left",
+        "to": "vault",
+        "effect": "none"
+      },
+      {
+        "from": "vault",
+        "event": "right",
+        "to": "vault",
+        "effect": "none"
+      },
+      {
+        "from": "vault",
+        "event": "claim",
+        "to": "claimed",
+        "effect": "coin"
+      },
+      {
+        "from": "vault",
+        "event": "restart",
+        "to": "trail",
+        "effect": "none"
+      },
+      {
+        "from": "claimed",
+        "event": "left",
+        "to": "claimed",
+        "effect": "none"
+      },
+      {
+        "from": "claimed",
+        "event": "right",
+        "to": "claimed",
+        "effect": "none"
+      },
+      {
+        "from": "claimed",
+        "event": "claim",
+        "to": "claimed",
+        "effect": "none"
+      },
+      {
+        "from": "claimed",
+        "event": "restart",
+        "to": "trail",
+        "effect": "none"
+      }
+    ],
+    "forbid": [
+      {
+        "name": "no_double_claim",
+        "from": "claimed",
+        "event": "claim",
+        "effect": "coin",
+        "to": null
+      },
+      {
+        "name": "no_coin_on_trail",
+        "from": "trail",
+        "event": "claim",
+        "effect": "coin",
+        "to": null
+      },
+      {
+        "name": "no_coin_on_bridge",
+        "from": "bridge",
+        "event": "claim",
+        "effect": "coin",
+        "to": null
+      },
+      {
+        "name": "close_after_reward",
+        "from": "vault",
+        "event": "claim",
+        "to": "vault",
+        "effect": "coin"
+      }
+    ]
+  },
+  "evidence": [
+    {
+      "rule": "no_double_claim",
+      "file": "game.py",
+      "line": 24,
+      "reason": "The claim branch accepts claimed as well as vault. The room description at line 12 says the chest is empty until restart, so paying again is the bug."
+    },
+    {
+      "rule": "no_coin_on_trail",
+      "file": "game.py",
+      "line": 26,
+      "reason": "A claim outside the vault and claimed rooms returns the same room with no effect. The trail has no chest."
+    },
+    {
+      "rule": "no_coin_on_bridge",
+      "file": "game.py",
+      "line": 26,
+      "reason": "A claim on the bridge reaches this no-reward return. Crossing the bridge and collecting the reward are separate turns."
+    },
+    {
+      "rule": "close_after_reward",
+      "file": "game.py",
+      "line": 25,
+      "reason": "A successful claim returns the claimed room and a coin together. Awarding a coin while leaving the chest open would allow a second claim."
+    }
+  ],
+  "assumptions": [
+    "This is a hand-authored offline example. It describes intended turns and deliberately corrects the repeated payment in game.py.",
+    "The wallet is a display counter. Its balance does not affect future transitions.",
+    "Each restart begins a new expedition. The model covers one player and one command at a time, without persistence or concurrent requests.",
+    "Only the four accepted game commands are modeled. Quitting and invalid terminal input are outside the transition function."
+  ]
+}

@@ -3,6 +3,7 @@
 import argparse
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -71,11 +72,17 @@ def reject_wrong_reward(project):
     result = subprocess.run(["rattle-check", "--target", "//wrong:wrong", "--json"],
                             cwd=project, text=True, stdout=subprocess.PIPE)
     report = json.loads(result.stdout)
-    goals = {(goal["function"], goal["name"]) for goal in report["goals"]}
-    expected = {("step", "returns-clause-rule_no_double_claim"), ("step", "returns-clause-edge_3_2")}
+    # Rattle names an early return after its branch, e.g.
+    # returns-then-not-second-clause-kept. Require both exact clause names.
+    goals = []
+    for goal in report["goals"]:
+        match = re.fullmatch(r"returns(?:-[a-z0-9_]+)*-clause-([a-z0-9_]+)", goal["name"])
+        goals.append((goal["function"], match[1] if match else None))
+    expected = {("step", "rule_no_double_claim"), ("step", "edge_3_2")}
     if (result.returncode <= 0 or report["status"] != "failed" or report["target"] != "//wrong:wrong"
             or report["parser"] != "rattle-goals" or report["bazel_exit_code"] != result.returncode
-            or report["diagnostic_error"] or report["proof_errors"] or goals != expected):
+            or report["diagnostic_error"] or report["proof_errors"]
+            or len(goals) != len(expected) or set(goals) != expected):
         raise RuntimeError(report)
     print("Deliberately paying twice failed the named rule and exact transition.", flush=True)
 

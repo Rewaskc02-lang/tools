@@ -13,7 +13,7 @@ def record(step):
         for event in game.EVENTS:
             target, effect = step(state, event)
             rows.append({"from": state, "event": event, "to": target, "effect": effect})
-    return {"schema": "rattle-observed/1", "name": "reward_game", "initial": game.INITIAL,
+    return {"schema": "rattle-observed/1", "name": game.MACHINE_NAME, "initial": game.INITIAL,
             "transitions": rows}
 
 

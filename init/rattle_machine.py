@@ -2,7 +2,7 @@
 
 import argparse
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 import os
 from pathlib import Path
@@ -102,9 +102,8 @@ class Machine:
         rules = data["forbid"]
         if not isinstance(rules, list) or not 1 <= len(rules) <= MAX_RULES:
             raise ValueError(f"forbid must contain 1 to {MAX_RULES} rules.")
-        table = {}
-        model = cls(name, data["initial"], states, events, effects, tuple(rules), table)
-        table.update(model.transitions(data["transitions"], "machine"))
+        model = cls(name, data["initial"], states, events, effects, (), {})
+        table = model.transitions(data["transitions"], "machine")
         seen, predicates = set(), set()
         for i, rule in enumerate(rules):
             where = f"forbid[{i}]"
@@ -124,7 +123,7 @@ class Machine:
         if missing:
             raise ValueError("Unreachable model states: " + ", ".join(sorted(missing)) +
                              ". Every rule must be exercised from a reachable state.")
-        return model
+        return replace(model, rules=tuple(dict(r) for r in rules), table=table)
 
     def _row(self, row, where):
         for key, labels in (("from", self.states), ("event", self.events),
@@ -146,7 +145,7 @@ class Machine:
             pair = row["from"], row["event"]
             if pair in table:
                 raise ValueError(f"Duplicate {side} transition for {pair[0]} + {pair[1]}.")
-            table[pair] = row
+            table[pair] = dict(row)
         for state, event in self.pairs():
             if (state, event) not in table:
                 raise ValueError(f"Missing {side} transition for {state} + {event}.")
@@ -284,6 +283,10 @@ def _project_files(model):
     for kind, labels in (("States", model.states), ("Events", model.events), ("Effects", model.effects)):
         lines += ["", f"## {kind}", ""]
         lines += [f"- {i} = `{label}`" for i, label in enumerate(labels)]
+    lines += ["", "## Transitions", "", "| From | Event | To | Effect |", "| --- | --- | --- | --- |"]
+    for pair in model.pairs():
+        row = model.table[pair]
+        lines.append(f"| `{row['from']}` | `{row['event']}` | `{row['to']}` | `{row['effect']}` |")
     lines += ["", "## Forbidden outcomes", ""]
     for rule in model.rules:
         conditions = " and ".join(f"{key} = `{rule[key]}`" for key in ("to", "effect") if key in rule)
@@ -323,22 +326,27 @@ def _render(report):
         yield f"Recorded transitions differing from the model: {len(report['mismatches'])}"
     else:
         yield "Model only. No observed transitions were supplied."
+    replays = set()
     for item in report["violations"]:
         row = item["transition"]
         yield (f"Forbidden by {item['rule']} ({item['source']})  "
                f"{row['from']} + {row['event']} -> {row['to']} / {row['effect']}")
         yield f"  Replay from {item['replay_from']}  " + " -> ".join(item["replay"])
+        if item["source"] == "observed":
+            replays.add((item["replay_from"], tuple(item["replay"])))
     for item in report["mismatches"]:
         expected, found = item["expected"], item["observed"]
         yield (f"Mismatch at {item['from']} + {item['event']}  "
                f"expected {expected['to']} / {expected['effect']}, observed {found['to']} / {found['effect']}")
-        yield f"  Replay from {item['replay_from']}  " + " -> ".join(item["replay"])
+        if (item["replay_from"], tuple(item["replay"])) not in replays:
+            yield f"  Replay from {item['replay_from']}  " + " -> ".join(item["replay"])
     if report["unreachable_observed"]:
         yield "Unreachable in the recording  " + ", ".join(report["unreachable_observed"])
     if report["untested_observed_rules"]:
         yield "Rules unreachable in the recording  " + ", ".join(report["untested_observed_rules"])
     if report["project"]:
-        yield f"Created {report['project']} with target //:{report['name']}."
+        path = report["project"]
+        yield f"Created {path if path.isprintable() else ascii(path)} with target //:{report['name']}."
     yield report["scope"]
 
 
