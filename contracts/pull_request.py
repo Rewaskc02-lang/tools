@@ -137,8 +137,8 @@ def report(repo: Path, base: str, head: str) -> tuple[str, int, int]:
         text.append(_fenced(unreadable))
     text += [
         "",
-        "This compares text and does not run the compiler. Contracts on closures and nested "
-        "functions inside a body are not compared.",
+        ("This compares text and does not run the compiler. Contracts on closures and nested "
+         "functions inside a body are not compared."),
         "",
     ]
     result = "\n".join(text)

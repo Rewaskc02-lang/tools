@@ -500,6 +500,12 @@ mod inner {
 
 
 class WholeFileTests(unittest.TestCase):
+    def test_unfinished_declarations_are_located_errors(self):
+        for fragment in ("fn", "pub", "pub fn", "pub(crate)", "async", "unsafe", "extern",
+                         "pub extern", "pub extern \"C\" fn", "mod a { pub }"):
+            with self.subTest(fragment), self.assertRaisesRegex(ContractError, r"^draft\.rt:1:\d+: "):
+                outline(fragment, "draft.rt")
+
     def test_reads_methods_generics_and_every_clause_kind(self):
         functions, others = outline(WHOLE, "heap.rt")
         method = functions[0]

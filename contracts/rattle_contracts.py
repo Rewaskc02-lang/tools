@@ -10,6 +10,7 @@ from bisect import bisect_right
 from collections.abc import Iterator, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from difflib import SequenceMatcher
+from functools import cached_property
 from pathlib import Path
 from typing import NoReturn
 
@@ -139,8 +140,12 @@ class _Parser:
         invalid = re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", source)
         if invalid:
             self.fail("unsupported control character", invalid.start())
-        self.tokens = list(self.lex())
         self.index = 0
+
+    @cached_property
+    def tokens(self) -> list[_Token]:
+        """Run the selected reader only after its initialization has finished."""
+        return list(self.lex())
 
     def position(self, offset: int) -> Position:
         line = bisect_right(self.lines, offset)
@@ -613,6 +618,8 @@ class _FileParser(_Parser):
             attributes = (*attributes, modifiers)
         self.expect("fn")
         name = self.current.value
+        if not name:
+            self.fail("expected a function name after 'fn'")
         self.index += 1
         generics = self.index
         if self.current.value == "<":
@@ -698,6 +705,8 @@ class _FileParser(_Parser):
             self.group()
         while True:
             value = self.current.value
+            if value in {"", "}"}:
+                self.fail("expected a declaration after a modifier")
             following = self.tokens[self.index + 1].value
             if value in {"async", "unsafe", "final", "safe", "asm"} or (
                 value == "const" and following in {"fn", "async", "unsafe", "extern"}
@@ -705,7 +714,7 @@ class _FileParser(_Parser):
                 self.index += 1
             elif value == "extern" and following == "fn":
                 self.index += 1
-            elif value == "extern" and self.tokens[self.index + 2].value == "fn":
+            elif value == "extern" and following and self.tokens[self.index + 2].value == "fn":
                 self.index += 2
             else:
                 return
