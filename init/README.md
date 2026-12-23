@@ -5,6 +5,10 @@ for other developers and check a locked build. Use
 [Core libraries](https://github.com/rattle-stack/core/tree/v0.2.0) and
 independently versioned packages in the same project.
 
+[Compare two releases before you upgrade](https://github.com/rattle-stack/tools/blob/main/init/PREVIEW.md).
+Install `rattle-init[preview]` and run `rattle-stack preview --demo` to see
+how a caller can lose a guarantee even when the implementation stays identical.
+
 | Command | What it does |
 | --- | --- |
 | `rattle-stack` | Searches the registry, shows a release and previews or applies a package selection |

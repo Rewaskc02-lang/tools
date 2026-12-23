@@ -85,6 +85,18 @@ def check(wheel_dir: Path):
     run("rattle-check", "--dry-run", "--json", cwd=clone)
     print("Verified relocation, vendor integrity and mixed module selection", sys.platform, sys.version)
 
+    no_reader = json.loads(run("rattle-stack", "preview", "--demo", "--json", status=2))
+    if "rattle-contracts" not in no_reader.get("error", ""):
+        raise ValueError("Preview should explain its optional reader")
+    contracts, = wheel_dir.glob("rattle_contracts-*.whl")
+    subprocess.run([scripts / ("python" + suffix), "-m", "pip", "--disable-pip-version-check",
+                    "install", "--no-index", "--no-deps", contracts.resolve()], cwd=root, check=True)
+    example = json.loads(run("rattle-stack", "preview", "--demo", "--json"))
+    change, = example["functions"]["changes"]
+    if change["name"] != "reserve" or change["fields"] != ["requires", "ensures"]:
+        raise ValueError(change)
+    print("Verified preview before and after adding the optional contract reader")
+
 
 if __name__ == "__main__":
     check(Path(sys.argv[1]))

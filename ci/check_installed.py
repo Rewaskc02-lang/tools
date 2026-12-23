@@ -12,7 +12,12 @@ for tool in ("contracts", "goals", "init"):
     assert pkg.version == meta["version"]
     assert pkg.metadata["License-Expression"] == "Apache-2.0"
     assert set(pkg.metadata.get_all("License-File")) == {"LICENSE", "NOTICE"}
-    assert not pkg.requires
+    if tool == "init":
+        assert pkg.metadata.get_all("Provides-Extra") == ["preview"]
+        assert [r.replace(" ", "").replace("'", '"') for r in (pkg.requires or [])] == [
+            'rattle-contracts==0.3.0;extra=="preview"']
+    else:
+        assert not pkg.requires
     for name in ("LICENSE", "NOTICE"):
         assert pkg.read_text(f"licenses/{name}") == (folder / name).read_text()
     assert (folder / "LICENSE").read_bytes() == (root / "LICENSE").read_bytes()
@@ -20,7 +25,8 @@ for tool in ("contracts", "goals", "init"):
     expected = {"rattle-" + tool}
     if tool == "init":
         expected.update(("rattle-add", "rattle-check", "rattle-pack", "rattle-lock", "rattle-stack"))
-        for helper in ("rattle_catalog.py", "rattle_vendor.py", "rattle_publish.py", "rattle_inspect.py", "rattle_doctor.py"):
+        for helper in ("rattle_catalog.py", "rattle_vendor.py", "rattle_publish.py", "rattle_inspect.py",
+                       "rattle_doctor.py", "rattle_preview.py"):
             assert pkg.locate_file(helper).read_bytes() == (folder / helper).read_bytes()
     assert commands.keys() == expected
     for name, command in commands.items():

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rattle-init"
-version = "0.4.0"
+version = "0.5.0"
 description = "Create, package and check Rattle libraries with versioned Bazel dependencies"
 requires-python = ">=3.11"
 keywords = ["rattle", "antt", "bazel", "formal-verification", "packaging"]
@@ -12,6 +12,9 @@ readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 dependencies = []
+
+[project.optional-dependencies]
+preview = ["rattle-contracts==0.3.0"]
 
 [project.urls]
 Documentation = "https://github.com/rattle-stack/tools/tree/main/init"
@@ -31,4 +34,4 @@ rattle-pack = "rattle_pack:main"
 rattle-lock = "rattle_lock:main"
 
 [tool.setuptools]
-py-modules = ["rattle_init", "rattle_add", "rattle_check", "rattle_catalog", "rattle_pack", "rattle_lock", "rattle_vendor", "rattle_stack", "rattle_inspect", "rattle_publish", "rattle_doctor"]
+py-modules = ["rattle_init", "rattle_add", "rattle_check", "rattle_catalog", "rattle_pack", "rattle_lock", "rattle_vendor", "rattle_stack", "rattle_inspect", "rattle_publish", "rattle_doctor", "rattle_preview"]

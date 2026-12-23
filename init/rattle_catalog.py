@@ -276,7 +276,12 @@ local_path_override(
         """Return precisely the bytes that were checked, never a second path read."""
         if not self.local:
             raise ValueError("Expected an adjacent ZIP.")
-        archive = path.parent / self.url[2:]
+        return self.verified_zip(path.parent / self.url[2:])
+
+    def verified_zip(self, archive: Path) -> dict[str, bytes]:
+        """Verify a specified local copy without ever changing the catalog's URL."""
+        if not self.url.endswith(".zip"):
+            raise ValueError("A source ZIP catalog is required.")
         limit = 64 * 1024 * 1024
         with _regular(archive, limit) as stream:
             payload = stream.read(limit + 1)

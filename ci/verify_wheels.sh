@@ -23,4 +23,5 @@ python -m pip install --no-index --no-deps "$wheels"/rattle_init-*.whl
 )
 python -m pip install --no-index --no-deps "$wheels"/*.whl
 python ci/check_installed.py
+python ci/upgrade_consumer.py
 python ci/native.py

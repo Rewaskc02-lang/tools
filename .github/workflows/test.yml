@@ -28,6 +28,7 @@ jobs:
           python -m pip wheel --no-deps ./goals ./contracts ./init -w "$RUNNER_TEMP/wheels"
           python -m pip install --no-index --no-deps "$RUNNER_TEMP"/wheels/*.whl
           python ci/check_installed.py
+          python ci/upgrade_consumer.py --prepare-only
           rattle-stack doctor --json
           rattle-stack prepare init/examples/sample_data/rattle-package.json --source https://github.com/rattle-stack/tools --author RattleStack --license Apache-2.0 --prefix sample --out "$RUNNER_TEMP/submission"
           rattle-pack init/examples/sample_data/rattle-package.json --out "$RUNNER_TEMP/sample-data"
@@ -120,7 +121,7 @@ jobs:
     needs: python
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:

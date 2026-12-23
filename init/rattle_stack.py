@@ -19,6 +19,7 @@ import rattle_inspect
 import rattle_init
 import rattle_lock
 import rattle_pack
+import rattle_preview
 import rattle_publish
 from rattle_catalog import _unique, parse_catalog
 from rattle_vendor import _directory, _read
@@ -176,6 +177,7 @@ def make_parser():
     rattle_inspect.register(sub)
     rattle_doctor.register(sub)
     rattle_publish.register(sub)
+    rattle_preview.register(sub)
     search = sub.add_parser("search", help="search names, authors, descriptions and tags")
     search.add_argument("terms", nargs="*")
     search.add_argument("--json", action="store_true")
@@ -209,6 +211,8 @@ def run(args):
             setattr(args, attr, default)
     if args.action == "doctor":
         return rattle_doctor.run(args)
+    if args.action == "preview":
+        return rattle_preview.run(args)
     if args.action == "prepare":
         if args.index:
             raise ValueError("Omit --index when preparing an offline submission.")

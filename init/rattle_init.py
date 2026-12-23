@@ -8,7 +8,7 @@ import sys
 from typing import NamedTuple
 
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 
 
 def version_flag(parser: argparse.ArgumentParser) -> None:

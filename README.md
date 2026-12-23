@@ -34,6 +34,7 @@ If you have multiple Rattle tools installed, use `rattle-stack check --dry-run` 
 | See what works on this machine | [Doctor](init/DOCTOR.md) | `rattle-stack doctor` |
 | Find out why a dependency is present | [Dependency paths](init/REGISTRY.md) | `rattle-stack why bytes` |
 | Check for a withdrawn or changed release | [Audit](init/REGISTRY.md) | `rattle-stack audit` |
+| Compare two packages offline | [Upgrade preview](init/PREVIEW.md) | `rattle-stack preview --demo` |
 | Prepare a registry submission | [Publishing](init/PUBLISH.md) | `rattle-stack prepare --help` |
 | Start a library with a proof and build target | [Rattle Init](init/) | `rattle-init packets --vscode` |
 | Add a [Core library](https://github.com/rattle-stack/core/releases/tag/v0.2.0) to a generated project | [Rattle Add](init/README.md#select-libraries) | `rattle-add binary --dry-run` |
