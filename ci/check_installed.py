@@ -4,36 +4,49 @@ from pathlib import Path
 import subprocess
 import tomllib
 
+def equal(actual, expected, message):
+    """Keep checks active even if the environment runs Python in optimized mode."""
+    if actual != expected:
+        raise ValueError(message)
+
+
 root = Path(__file__).resolve().parents[1]
 for tool in ("contracts", "goals", "init"):
     folder = root / tool
-    meta = tomllib.loads((folder / "pyproject.toml").read_text())["project"]
+    config = tomllib.loads((folder / "pyproject.toml").read_text(encoding="utf-8"))
+    meta = config["project"]
     pkg = distribution("rattle-" + tool)
-    assert pkg.version == meta["version"]
-    assert pkg.metadata["License-Expression"] == "Apache-2.0"
-    assert set(pkg.metadata.get_all("License-File")) == {"LICENSE", "NOTICE"}
+    equal(pkg.version, meta["version"], f"Unexpected version for {tool}")
+    equal(pkg.metadata["License-Expression"], "Apache-2.0", f"Check license for {tool}")
+    equal(set(pkg.metadata.get_all("License-File") or []), {"LICENSE", "NOTICE"}, "Missing license files")
     if tool == "init":
-        assert pkg.metadata.get_all("Provides-Extra") == ["preview"]
-        assert [r.replace(" ", "").replace("'", '"') for r in (pkg.requires or [])] == [
-            'rattle-contracts==0.3.0;extra=="preview"']
+        equal(pkg.metadata.get_all("Provides-Extra"), ["preview"], "Unexpected extras")
+        for file in (folder / "examples/reward_game").iterdir():
+            if file.suffix in {".py", ".json", ".md"}:
+                equal(pkg.locate_file(f"rattle_demo_data/{file.name}").read_bytes(), file.read_bytes(),
+                      f"Incorrect demo resource {file.name}")
+        deps = [r.replace(" ", "").replace("'", '"') for r in (pkg.requires or [])]
+        expected_reader = distribution("rattle-contracts").version
+        equal(deps, [f'rattle-contracts=={expected_reader};extra=="preview"'], "Incorrect preview dependency")
     else:
-        assert not pkg.requires
+        equal(pkg.requires or [], [], f"Unexpected dependencies in {tool}")
     for name in ("LICENSE", "NOTICE"):
-        assert pkg.read_text(f"licenses/{name}") == (folder / name).read_text()
-    assert (folder / "LICENSE").read_bytes() == (root / "LICENSE").read_bytes()
+        equal(pkg.read_text(f"licenses/{name}"), (folder / name).read_text(encoding="utf-8"),
+              f"Incorrect {tool} {name} contents")
+    equal((folder / "LICENSE").read_bytes(), (root / "LICENSE").read_bytes(), "Diverging project license")
+    for module in config["tool"]["setuptools"]["py-modules"]:
+        filename = module + ".py"
+        equal(pkg.locate_file(filename).read_bytes(), (folder / filename).read_bytes(), f"Changed wheel file {filename}")
     commands = {e.name: e for e in pkg.entry_points if e.group == "console_scripts"}
     expected = {"rattle-" + tool}
     if tool == "init":
         expected.update(("rattle-add", "rattle-check", "rattle-pack", "rattle-lock", "rattle-stack"))
-        for helper in ("rattle_catalog.py", "rattle_vendor.py", "rattle_publish.py", "rattle_inspect.py",
-                       "rattle_doctor.py", "rattle_preview.py", "rattle_machine.py",
-                       "rattle_explore.py", "rattle_agent.py", "rattle_upgrade.py", "rattle_setup.py"):
-            assert pkg.locate_file(helper).read_bytes() == (folder / helper).read_bytes()
-    assert commands.keys() == expected
+    equal(set(commands), expected, f"Incorrect commands in {tool}")
     for name, command in commands.items():
-        assert callable(command.load()) and command.value == meta["scripts"][name]
+        equal(command.value, meta["scripts"][name], f"Unexpected entry point for {name}")
+        if not callable(command.load()):
+            raise TypeError(f"Missing launcher for {name}")
         if tool == "init":
-            assert subprocess.check_output([name, "--version"], text=True).strip() == f"{name} {pkg.version}"
-        filename = command.module + ".py"
-        assert pkg.locate_file(filename).read_bytes() == (folder / filename).read_bytes()
+            reported = subprocess.check_output([name, "--version"], text=True).strip()
+            equal(reported, f"{name} {pkg.version}", f"Wrong version from {name}")
         print(name, pkg.version, "verified")

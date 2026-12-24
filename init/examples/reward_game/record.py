@@ -3,8 +3,11 @@
 import argparse
 import json
 
-import fixed
-import game
+if __package__:
+    from . import fixed, game
+else:
+    import fixed
+    import game
 
 
 def record(step):

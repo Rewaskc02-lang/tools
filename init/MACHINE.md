@@ -9,6 +9,18 @@ you want to keep.
 [Read its model](examples/reward_game/machine.json) ·
 [See how the recording works](examples/reward_game/record.py)
 
+## Try the installed demo
+
+```sh
+python3 -m pip install "rattle-init==0.5.0"
+rattle-stack demo --out vault
+rattle-stack model vault/machine.json --observed vault/fixed.json --out checked_game
+```
+
+The first command installs the client. The next two commands run offline.
+The output directory `checked_game` contains a generated Rattle model to inspect.
+Use [the exploration guide](EXPLORE.md) to prepare an agent task for another project.
+
 ## Find a double claim
 
 Use Python 3.11+ with this Tools checkout installed in a virtual

@@ -3,6 +3,7 @@ import contextlib
 import io
 import itertools
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -11,6 +12,44 @@ from unittest.mock import patch
 import rattle_add as add
 import rattle_check as check
 import rattle_init as init
+
+
+# An independent inventory. Do not derive expected edges from the generator.
+EXPECTED_USES = {
+    "ascii": [], "binary": ["bytes"], "bytes": [], "frames": ["binary"],
+    "linear": ["math"], "math": [], "matrix": ["linear"], "queue": [],
+    "rle": [], "spans": [], "text": [],
+}
+
+
+def expected_closure(names):
+    reachable = set(names)
+    while True:
+        extended = reachable | {child for key in reachable for child in EXPECTED_USES[key]}
+        if extended == reachable:
+            return sorted(reachable)
+        reachable = extended
+
+
+def all_selections():
+    for size in range(len(EXPECTED_USES) + 1):
+        yield from itertools.combinations(EXPECTED_USES, size)
+
+
+def cli_selections():
+    """Check every subset in memory. Opt into every filesystem trial locally."""
+    if os.environ.get("RATTLE_TEST_ALL_STARTERS") == "1":
+        yield from all_selections()
+        return
+    yield ()
+    for key in EXPECTED_USES:
+        yield (key,)
+    yield ("binary", "frames")
+    yield ("linear", "matrix")
+    yield ("frames", "matrix")
+    yield ("ascii", "binary", "bytes", "linear", "math", "spans")
+    yield ("frames", "matrix", "queue", "rle", "text")
+    yield tuple(EXPECTED_USES)
 
 
 class PackageTests(unittest.TestCase):
@@ -30,11 +69,13 @@ class PackageTests(unittest.TestCase):
             self.assertEqual(err.getvalue(), "")
         return (err if expect else out).getvalue()
 
-    def test_every_nonempty_subset(self):
-        for k in range(1, len(init.LIBRARIES) + 1):
-            for libs in itertools.combinations(init.LIBRARIES, k):
+    def test_generated_projects_and_cli_previews(self):
+        for number, libs in enumerate(cli_selections()):
+            if not libs:
+                continue
+            with self.subTest(libs=libs):
                 flags = [arg for lib in reversed(libs) for arg in ("--with", lib)]
-                app = "_".join(libs)
+                app = f"app_{number}"
                 self.invoke(init.main, app, "--vscode", *flags)
                 with contextlib.chdir(app):
                     source = Path("src/lib.rt").read_text()
@@ -61,8 +102,7 @@ class PackageTests(unittest.TestCase):
         self.assertEqual(listing["module"], "rattlestack_core")
         self.assertRegex(listing["sha256"], "^[0-9a-f]{64}$")
         direct = {x["library"]: x["uses"] for x in listing["targets"]}
-        self.assertEqual(direct, {"ascii": [], "bytes": [], "math": [], "spans": [],
-                                  "binary": ["bytes"], "linear": ["math"]})
+        self.assertEqual(direct, EXPECTED_USES)
         snippet = self.invoke(add.main, "--print", "binary", "binary")
         self.assertEqual(snippet.count("archive_override("), 1)
         self.assertEqual(snippet.count(init.label("binary")), 1)

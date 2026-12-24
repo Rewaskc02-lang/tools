@@ -1,7 +1,7 @@
 """Check a locked, source-only Rattle module without evaluating its build files."""
 
 from collections.abc import Iterable
-from contextlib import ExitStack, contextmanager
+from contextlib import contextmanager
 from hashlib import sha256
 from io import StringIO
 import os
@@ -114,6 +114,17 @@ def _directory(name, parent=None):
         yield path
 
 
+@contextmanager
+def _binary_file(parent, name, flags, mode):
+    """Own the raw descriptor even if creating or closing its stream fails."""
+    fd = os.open(name, flags, 0o644, dir_fd=parent)
+    try:
+        with os.fdopen(fd, mode, closefd=False) as stream:
+            yield stream
+    finally:
+        os.close(fd)
+
+
 def _read(parent, name: str) -> bytes:
     target = name.rsplit("/", 1)[-1]
     flags = os.O_RDONLY | getattr(os, "O_BINARY", 0)
@@ -128,7 +139,7 @@ def _read(parent, name: str) -> bytes:
         raise ValueError(f"Expected a regular file with one link at {name!r}.")
     if before.st_size > MEMBER_LIMIT:
         raise ValueError(f"Source {name!r} exceeds 4 MiB.")
-    with os.fdopen(os.open(target, flags, dir_fd=parent), "rb") as source:
+    with _binary_file(parent, target, flags, "rb") as source:
         opened = os.fstat(source.fileno())
         if not os.path.samestat(before, opened) or opened.st_nlink != 1:
             raise ValueError(f"Source changed while opening {name!r}.")
@@ -138,14 +149,25 @@ def _read(parent, name: str) -> bytes:
     return data
 
 
+def _read_relative(root: Path, name: str) -> bytes:
+    """Keep each ancestor pinned until the leaf has been read."""
+    parts = name.split("/")
+    if any(part in ("", ".", "..") or Path(part).name != part for part in parts):
+        raise ValueError("Expected a relative path with ordinary components.")
+
+    def descend(parent, index):
+        if index == len(parts) - 1:
+            return _read(parent, name)
+        with _directory(parts[index], parent) as child:
+            return descend(child, index + 1)
+
+    with _directory(root) as directory:
+        return descend(directory, 0)
+
+
 def read_member(root: Path, name: str) -> bytes:
     """Read one allowed source through a chain of ordinary directories."""
-    parts = source_name(name).split("/")
-    with ExitStack() as handles:
-        parent = handles.enter_context(_directory(root))
-        for part in parts[:-1]:
-            parent = handles.enter_context(_directory(part, parent))
-        return _read(parent, name)
+    return _read_relative(root, source_name(name))
 
 
 def verify_vendor(root: Path, module: str, version: str, files: dict[str, str]) -> None:

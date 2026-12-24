@@ -1,7 +1,6 @@
-"""Find, prepare and check Rattle packages. Only the check command can run a build."""
+"""Manage Rattle packages and check state machines. Builds and agent requests are explicit."""
 
 import argparse
-from contextlib import ExitStack
 from difflib import SequenceMatcher
 from hashlib import sha256
 from http.client import HTTPException
@@ -14,6 +13,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 import rattle_add
 import rattle_check
+import rattle_demo
 import rattle_doctor
 import rattle_explore
 import rattle_inspect
@@ -26,7 +26,7 @@ import rattle_publish
 import rattle_setup
 import rattle_upgrade
 from rattle_catalog import _unique, parse_catalog
-from rattle_vendor import _directory, _read
+from rattle_vendor import _read_relative
 
 BASE = "https://rattle-stack.github.io/registry/"
 # Resolve bundled modules directly, never a same-named executable from PATH.
@@ -62,12 +62,8 @@ def fetch(index: Path | None, relative: str) -> bytes:
         with build_opener(DirectOnly).open(request, timeout=15) as response:
             raw = response.read(LIMIT + 1)
     else:
-        components = [index.name] if relative == "index.json" else relative.split("/")
-        with ExitStack() as handles:
-            parent = handles.enter_context(_directory(index.parent))
-            for part in components[:-1]:
-                parent = handles.enter_context(_directory(part, parent))
-            raw = _read(parent, components[-1])
+        name = index.name if relative == "index.json" else relative
+        raw = _read_relative(index.parent, name)
     if len(raw) > LIMIT:
         raise ValueError("Registry metadata exceeds 1 MiB.")
     return raw
@@ -186,6 +182,7 @@ def make_parser():
     rattle_explore.register(sub)
     rattle_upgrade.register(sub)
     rattle_setup.register(sub)
+    rattle_demo.register(sub)
     search = sub.add_parser("search", help="search names, authors, descriptions and tags")
     search.add_argument("terms", nargs="*")
     search.add_argument("--json", action="store_true")
@@ -221,6 +218,8 @@ def run(args):
         return rattle_doctor.run(args)
     if args.action == "setup":
         return rattle_setup.run(args)
+    if args.action == "demo":
+        return rattle_demo.run(args)
     if args.action == "preview":
         return rattle_preview.run(args)
     if args.action == "model":

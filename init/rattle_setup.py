@@ -1,13 +1,12 @@
 """Prepare a new Rattle project and runnable example entirely offline."""
 import argparse
-from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
 import sys
 
 import rattle_init as init
-from rattle_vendor import _directory
+from rattle_vendor import _binary_file, _directory
 
 # Keep the action revision, archive pin and dev container in step with Core.
 CHECKOUT = "d23441a48e516b6c34aea4fa41551a30e30af803"
@@ -28,12 +27,36 @@ EXAMPLES = {
     let (retry, partial, complete) = packet_length(&[0x12u8]);
     if !ready || next != 2 || length != 4660 || complete || retry != 0 || partial != 0"""),
     "bytes": ("port", "if port(0x01, 0xbb) != 443"),
+    "frames": ("next_message", """let (again, announced, waiting) = next_message(&[0u8, 2, b'A'], 0, false);
+    let (frame_end, payload, received) = next_message(&[0u8, 2, b'A', b'B'], again, true);
+    let (original, too_long, rejected) = next_message(&[4u8, 1], 0, false);
+    if waiting != 1 || again != 0 || announced != 2 || received != 0 || frame_end != 4
+        || payload != 2 || rejected != 2 || too_long != 1025 || original != 0"""),
     "linear": ("direction", """let (x, y) = direction(1.0f32, 0.0f32);
     if x.to_bits() != 0x3f800000 || y.to_bits() != 0"""),
     "math": ("inverse_length", "if inverse_length(4.0f32).to_bits() != 0x3f000000"),
+    "matrix": ("from_axes", """let (xx, xy, yx, yy) = from_axes((2.0f32, 3.0f32), (5.0f32, 7.0f32));
+    if xx != 2.0f32 || xy != 5.0f32 || yx != 3.0f32 || yy != 7.0f32"""),
+    "queue": ("take_oldest", """let ring = [b'B', b'A'];
+    let (front, left, oldest, popped) = take_oldest(&ring, 1, 2);
+    let (last, count, newest, read) = take_oldest(&ring, front, left);
+    let (same, remaining, zero, empty_read) = take_oldest(&ring, last, count);
+    if !popped || front != 0 || left != 1 || oldest != b'A' || !read || newest != b'B'
+        || last != 1 || count != 0 || empty_read || same != last || remaining != 0 || zero != 0"""),
+    "rle": ("expand_byte", """let runs = [2u8, b'A', 1, b'B'];
+    let (p, n, a, ok_a) = expand_byte(&runs, 0, 0);
+    let (q, m, b, ok_b) = expand_byte(&runs, p, n);
+    let (r, k, c, ok_c) = expand_byte(&runs, q, m);
+    if !ok_a || !ok_b || !ok_c || a != b'A' || b != b'A' || c != b'B'
+        || p != 0 || n != 1 || q != 2 || m != 0 || r != 4 || k != 0"""),
     "spans": ("header", """let (end, taken) = header(2, 6);
     let (kept, missing) = header(2, 5);
     if end != 6 || taken != 4 || kept != 2 || missing != 0"""),
+    "text": ("first_comma", """let field = [b'a', b',', b'b', b','];
+    let (comma, found) = first_comma(&field, 4);
+    let (unchanged, outside) = first_comma(&field, 1);
+    let (at_zero, present) = first_comma(&[b','], 1);
+    if !found || comma != 1 || outside || unchanged != 0 || !present || at_zero != 0"""),
 }
 
 
@@ -264,18 +287,25 @@ def _write(root, files):
     if os.name != "posix":
         init._write(root, files)
         return
-    with ExitStack() as handles:
-        dirs = {Path("."): handles.enter_context(_directory(root))}
-        for name, content in files.items():
-            path = Path(name)
-            for parent in reversed(path.parents):
-                if parent not in dirs:
-                    fd = dirs[parent.parent]
-                    os.mkdir(parent.name, dir_fd=fd)
-                    dirs[parent] = handles.enter_context(_directory(parent.name, fd))
-            flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW
-            with os.fdopen(os.open(path.name, flags, 0o644, dir_fd=dirs[path.parent]), "wb") as stream:
-                stream.write(content.encode("utf-8"))
+    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW
+
+    def populate(parent, entries):
+        # Finish each subtree before closing its directory. No sibling needs to reopen it.
+        children = {}
+        for name, content in entries.items():
+            first, sep, rest = name.partition("/")
+            if sep:
+                children.setdefault(first, {})[rest] = content
+            else:
+                with _binary_file(parent, first, flags, "wb") as stream:
+                    stream.write(content.encode("utf-8"))
+        for name, nested in children.items():
+            os.mkdir(name, dir_fd=parent)
+            with _directory(name, parent) as child:
+                populate(child, nested)
+
+    with _directory(root) as directory:
+        populate(directory, files)
 
 
 def run(args):

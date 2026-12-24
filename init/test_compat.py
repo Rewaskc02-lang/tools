@@ -31,6 +31,20 @@ def legacy():
 
 
 class CompatibilityTests(unittest.TestCase):
+    def test_core_020_keeps_all_six_historical_exports_and_its_own_hash(self):
+        data = legacy()
+        data.update(version="0.2.0", url=data["url"].replace("0.1.0", "0.2.0"),
+                    strip_prefix="rattlestack-core-0.2.0",
+                    sha256="6046e01d4efeeabf5bd38f8178f42a146f124529d7e615aabcec6f14aa5064d1")
+        data["libraries"]["ascii"] = {"crate": "stack_ascii",
+            "label": "@rattlestack_core//ascii:stack_ascii", "uses": []}
+        self.assertEqual(parse_catalog(data).closure(["ascii", "binary"]), ["ascii", "binary", "bytes"])
+        with self.assertRaisesRegex(ValueError, "Core pin"):
+            parse_catalog(dict(data, sha256="0" * 64))
+        data["libraries"]["binary"]["uses"] = []
+        with self.assertRaisesRegex(ValueError, "dependency graph"):
+            parse_catalog(data)
+
     def setUp(self):
         self.enterContext(chdir(self.enterContext(tempfile.TemporaryDirectory())))
         for api in ("socket.getaddrinfo", "socket.socket.connect", "subprocess.Popen"):

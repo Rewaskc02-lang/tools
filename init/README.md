@@ -2,8 +2,22 @@
 
 Create a [Rattle](https://github.com/anthropics/rattle) library, package it
 for other developers and check a locked build. Use
-[Core libraries](https://github.com/rattle-stack/core/tree/v0.2.0) and
+[Core libraries](https://github.com/rattle-stack/core/tree/v0.3.0) and
 independently versioned packages in the same project.
+
+## Start here
+
+```sh
+python3 -m pip install "rattle-init[preview]==0.5.0"
+rattle-stack demo
+rattle-stack setup telemetry --with frames --with queue
+```
+
+Use different new directories for each walkthrough. Run
+`rattle-stack demo --out vault` to play the two versions of the game
+and inspect all the evidence yourself.
+
+[One-command setup](https://github.com/rattle-stack/tools/blob/main/init/SETUP.md) · [Project exploration](https://github.com/rattle-stack/tools/blob/main/init/EXPLORE.md) · [State machines](https://github.com/rattle-stack/tools/blob/main/init/MACHINE.md) · [Upgrades and rollback](https://github.com/rattle-stack/tools/blob/main/init/UPGRADE.md)
 
 [Compare two releases before you upgrade](https://github.com/rattle-stack/tools/blob/main/init/PREVIEW.md).
 Install `rattle-init[preview]` and run `rattle-stack preview --demo` to see
@@ -23,11 +37,11 @@ how a caller can lose a guarantee even when the implementation stays identical.
 [Browse the registry](https://rattle-stack.github.io/registry/) · [CLI guide](https://github.com/rattle-stack/tools/blob/main/init/REGISTRY.md) · [Publish a package](https://github.com/rattle-stack/tools/blob/main/init/PUBLISH.md) · [Diagnose setup](https://github.com/rattle-stack/tools/blob/main/init/DOCTOR.md)
 
 ```sh
-python3 -m pip install "rattle-init==0.4.0"
+python3 -m pip install "rattle-init==0.5.0"
 rattle-stack doctor
 rattle-stack search packet
 rattle-stack show core-binary
-rattle-stack new headers --with core-binary@0.2.0
+rattle-stack new headers --with core-binary@0.3.0
 cd headers
 rattle-stack why bytes
 rattle-stack add sample-wire@1.0.0 --dry-run
@@ -44,7 +58,7 @@ Use Python 3.11+ in a virtual environment. The commands below run without
 a compiler and need no network access after installation.
 
 ```sh
-python3 -m pip install "rattle-init==0.4.0"
+python3 -m pip install "rattle-init==0.5.0"
 rattle-init --list
 rattle-init packets --with binary --vscode
 cd packets
@@ -121,7 +135,7 @@ two direct dependencies. Core's `binary` also needs `bytes`.
 
 ```text
 //:receiver
-  rattlestack_core 0.2.0
+  rattlestack_core 0.3.0
     binary  @rattlestack_core//binary:stack_binary
       bytes  @rattlestack_core//bytes:stack_bytes
   sample_data 1.0.0
@@ -154,12 +168,17 @@ Repeat `--with` at creation time to include multiple examples. For instance,
 
 | Library | What the example does | Also builds |
 | --- | --- | --- |
-| [ascii](https://github.com/rattle-stack/core/tree/v0.2.0/ascii) | Append a digit while checking for overflow | — |
-| [binary](https://github.com/rattle-stack/core/tree/v0.2.0/binary) | Read a packet length from a byte slice | bytes |
-| [bytes](https://github.com/rattle-stack/core/tree/v0.2.0/bytes) | Combine two bytes into a port number | — |
-| [linear](https://github.com/rattle-stack/core/tree/v0.2.0/linear) | Normalize a 2D direction with a zero fallback | math |
-| [math](https://github.com/rattle-stack/core/tree/v0.2.0/math) | Calculate the reciprocal square root of a squared length | — |
-| [spans](https://github.com/rattle-stack/core/tree/v0.2.0/spans) | Reserve a four-byte header if it fits | — |
+| [ascii](https://github.com/rattle-stack/core/tree/v0.3.0/ascii) | Append a digit while checking for overflow | — |
+| [binary](https://github.com/rattle-stack/core/tree/v0.3.0/binary) | Read a packet length from a byte slice | bytes |
+| [bytes](https://github.com/rattle-stack/core/tree/v0.3.0/bytes) | Combine two bytes into a port number | — |
+| [linear](https://github.com/rattle-stack/core/tree/v0.3.0/linear) | Normalize a 2D direction with a zero fallback | math |
+| [math](https://github.com/rattle-stack/core/tree/v0.3.0/math) | Calculate the reciprocal square root of a squared length | — |
+| [spans](https://github.com/rattle-stack/core/tree/v0.3.0/spans) | Reserve a four-byte header if it fits | — |
+| [frames](https://github.com/rattle-stack/core/tree/v0.3.0/frames) | Distinguish a split packet from an oversized or truncated message | binary, bytes |
+| [matrix](https://github.com/rattle-stack/core/tree/v0.3.0/matrix) | Create a 2×2 transform from two axes | linear, math |
+| [queue](https://github.com/rattle-stack/core/tree/v0.3.0/queue) | Remove the oldest byte without losing the queue on failure | — |
+| [rle](https://github.com/rattle-stack/core/tree/v0.3.0/rle) | Expand a run one byte at a time | — |
+| [text](https://github.com/rattle-stack/core/tree/v0.3.0/text) | Stop at the first comma inside a field | — |
 
 From inside `packets/`, preview and add another target.
 
@@ -175,7 +194,7 @@ Repeated selections are harmless. The original source, proofs and README
 are left alone. From outside the project, use `rattle-add --project packets spans`.
 
 The first selected target pins the
-[Core 0.2.0 source ZIP](https://github.com/rattle-stack/core/releases/tag/v0.2.0)
+[Core 0.3.0 source ZIP](https://github.com/rattle-stack/core/releases/tag/v0.3.0)
 and its SHA-256 digest in the root module. Bazel downloads the archive
 on first use and builds the targets you selected plus their dependencies.
 Commit the generated module files and Bazel lock file with your project.
@@ -203,7 +222,7 @@ Use a **trusted** project. Bazel can execute build rules, fetch dependencies
 and write outputs. The compiler is a separate installation. Use x86-64
 Linux with AVX2, GCC, Bazel 9.3.1, at least 16 GiB of RAM and a built
 toolchain, such as the one in the
-[Core development container](https://github.com/rattle-stack/core/tree/v0.2.0/.devcontainer).
+[Core development container](https://github.com/rattle-stack/core/tree/v0.3.0/.devcontainer).
 The proof template follows
 [Rattle revision 3237c1496](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56).
 

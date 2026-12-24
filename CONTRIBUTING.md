@@ -4,6 +4,8 @@ If a command left you wondering what to do next, show us the command
 and the message you wish you had seen. A clearer error, a shorter
 example or one extra test makes a good first patch.
 
+[Browse the roadmap](https://github.com/rattle-stack/core/issues/9) and tell us what you want to try. The bundled [Mothlight Vault example](init/examples/reward_game/) is a small place to start. An additional failing trace or a hand-checked counterexample is useful. Never include private application code in a public report.
+
 ## Try a tool from the checkout
 
 Use Python 3.11 or newer from the repository root. These examples read

@@ -2,7 +2,6 @@
 
 import contextlib
 import io
-import itertools
 import json
 from pathlib import Path
 import shutil
@@ -15,6 +14,7 @@ import rattle_check as check
 import rattle_init as init
 import rattle_lock as lock
 import rattle_pack as pack
+from test_core import EXPECTED_USES, all_selections, cli_selections, expected_closure
 
 
 SAMPLE = Path(__file__).resolve().parent / "examples/sample_data/rattle-package.json"
@@ -39,20 +39,30 @@ class LockTests(unittest.TestCase):
         self.assertEqual(2 if fail else 0, result, err.getvalue() or out.getvalue())
         return out.getvalue()
 
-    def test_all_selections_match_incremental_add_and_keep_only_reachable_targets(self):
-        for size in range(6):
-            for names in itertools.combinations(init.LIBRARIES, size):
+    def test_every_selection_locks_exactly_the_reachable_targets(self):
+        for names in all_selections():
+            with self.subTest(names=names):
+                record = json.loads(init._lock_text("client", names))
+                self.assertEqual(record["direct"], list(names))
+                if not names:
+                    self.assertIsNone(record["package"])
+                    continue
+                package = lock.LockedPackage.parse(record["package"], record["direct"])
+                expected = expected_closure(names)
+                self.assertEqual(package.report(False)["closure"], expected)
+                graph = record["package"]["libraries"]
+                self.assertEqual({key: row["uses"] for key, row in graph.items()},
+                                 {key: EXPECTED_USES[key] for key in expected})
+
+    def test_incremental_add_matches_direct_selection(self):
+        for number, names in enumerate(cli_selections()):
+            with self.subTest(names=names):
                 args = [s for name in reversed(names) for s in ("--with", name)]
-                receiver = "test_" + ("_".join(names) or "empty")
+                receiver = f"test_{number}"
                 self.cli(init, receiver, *args)
                 report = lock.check_project(Path(receiver))
                 self.assertEqual(report["direct"], list(names))
-                expected = set(names)
-                if "linear" in names:
-                    expected.add("math")
-                if "binary" in names:
-                    expected.add("bytes")
-                self.assertEqual(report["closure"], sorted(expected))
+                self.assertEqual(report["closure"], expected_closure(names))
                 original = (Path(receiver) / "rattle.lock").read_bytes()
                 self.assertNotIn(str(self.root).encode(), original)
                 other = Path("incremental_" + receiver)

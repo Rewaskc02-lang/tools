@@ -152,6 +152,20 @@ class VersionTests(unittest.TestCase):
         self.assertTrue(report["sha256_checked"])
         self.assertEqual(lock.check_project(Path("web"))["version"], "2.0.0")
 
+    def test_interruption_after_lock_commit_can_retire_a_matching_receipt(self):
+        import rattle_upgrade
+        args = stack.make_parser().parse_args(["upgrade", "--catalog", str(self.new)])
+        args.project = self.root
+        edit, _, _, token = rattle_upgrade.plan(args)
+        edit.apply()
+        receipt = self.root / lock.PENDING
+        receipt.write_text(edit.receipt, newline="")
+        result = self.cli("upgrade", "--catalog", self.new, "--expect-plan", token, "--apply")
+        self.assertTrue(result["resuming"])
+        self.assertEqual(result["changed_files"], [])
+        self.assertFalse(receipt.exists())
+        lock.check_project(self.root, self.new)
+
     def test_plan_binds_metadata_unchanged_archive_and_publisher_identity(self):
         data = json.loads(self.new.read_bytes())
         initial = snapshot(self.root)

@@ -7,7 +7,7 @@ python3 -m pip install "rattle-init[preview]==0.5.0"
 rattle-stack preview --demo
 ```
 
-Already have Init 0.5.0? Installing `rattle-contracts==0.3.0` in the same environment supplies the optional reader. Preview works offline after installation.
+Already have Init 0.5.0? Installing `rattle-contracts==0.3.1` in the same environment supplies the optional reader. Preview works offline after installation.
 
 ## The same code, a different guarantee
 

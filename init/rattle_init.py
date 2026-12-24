@@ -47,8 +47,8 @@ _GUIDE = (
 
 # One reviewed source archive, independently selectable Bazel targets.
 # Bump the revision and checksum together after the Core verification run.
-CORE_VERSION = "0.2.0"
-CORE_SHA256 = "6046e01d4efeeabf5bd38f8178f42a146f124529d7e615aabcec6f14aa5064d1"
+CORE_VERSION = "0.3.0"
+CORE_SHA256 = "8678b6e46a33b085df9940ea0654d3c8785f2895918487fef89e4c2d053a7fe9"
 CORE_URL = (f"https://github.com/rattle-stack/core/releases/download/v{CORE_VERSION}/"
             f"rattlestack-core-{CORE_VERSION}.zip")
 
@@ -102,6 +102,25 @@ pub fn port(high: u8, low: u8) -> u16
     read_be(high, low)
 }""",
     ),
+    "frames": Library(
+        "Read length-prefixed messages and report split or oversized frames",
+        "use stack_frames::read_frame;",
+        """/// Accept at most 1024 payload bytes. Status 0 is complete, 1 needs more, 2 is oversized.
+#[total]
+pub fn next_message(data: &[u8], cursor: usize, eof: bool) -> (usize, u16, u8)
+    ensures size {
+        cursor + 2 ≤ length data.now →
+            result.1 ≡ get_or data.now cursor 0 * 256 + get_or data.now (cursor + 1) 0
+    }
+    ensures complete { result.1 ≤ 1024 → cursor + 2 + result.1 ≤ length data.now → result.2 ≡ 0 }
+    ensures consumed { result.2 ≡ 0 → result.0 ≡ cursor + 2 + result.1 × result.0 ≤ length data.now }
+    ensures oversized { 1024 < result.1 → result.2 ≡ 2 }
+    ensures retry { result.2 ≢ 0 → result.0 ≡ cursor }
+{
+    read_frame(data, cursor, 1024, eof)
+}""",
+        ("binary",),
+    ),
     "linear": Library(
         "Compute vector products, squared lengths and unit directions",
         "use stack_linear::normalize2_f32;",
@@ -127,6 +146,57 @@ pub fn inverse_length(squared: f32) -> f32
     rsqrt_f32(squared)
 }""",
     ),
+    "matrix": Library(
+        "Apply and compose 2 by 2 transforms, transpose matrices and find determinants",
+        "use stack_matrix::transpose2_f32;",
+        """/// Convert two column vectors into one row-major transform.
+#[total]
+pub fn from_axes(horizontal: (f32, f32), vertical: (f32, f32)) -> (f32, f32, f32, f32)
+    ensures rows { result ≡ (horizontal.0, vertical.0, horizontal.1, vertical.1) }
+{
+    transpose2_f32((horizontal.0, horizontal.1, vertical.0, vertical.1))
+}""",
+        ("linear",),
+    ),
+    "queue": Library(
+        "Push, pop and inspect bytes in a caller-owned circular queue",
+        "use stack_queue::pop_byte;",
+        """/// Take the oldest byte and return the head and count for the next operation.
+#[total]
+pub fn take_oldest(data: &[u8], head: usize, used: usize) -> (usize, usize, u8, bool)
+    ensures available { head < length data.now → 0 < used → used ≤ length data.now → result.3 ≡ true }
+    ensures oldest { result.3 ≡ true → result.2 ≡ get_or data.now head 0 }
+    ensures count { result.3 ≡ true → result.1 + 1 ≡ used }
+    ensures direct { result.3 ≡ true → head + 1 < length data.now → result.0 ≡ head + 1 }
+    ensures wrap { result.3 ≡ true → head + 1 ≡ length data.now → result.0 ≡ 0 }
+    ensures kept { result.3 ≡ false → result.0 ≡ head × result.1 ≡ used × result.2 ≡ 0 }
+{
+    pop_byte(data, head, used)
+}""",
+    ),
+    "rle": Library(
+        "Compress and expand byte runs one byte at a time",
+        "use stack_rle::next_byte;",
+        """/// Read one byte of a run. Keep the record offset and repeat count between calls.
+#[total]
+pub fn expand_byte(wire: &[u8], cursor: usize, consumed: u8) -> (usize, u8, u8, bool)
+    ensures available {
+        cursor + 2 ≤ length wire.now → consumed < get_or wire.now cursor 0 → result.3 ≡ true
+    }
+    ensures value { result.3 ≡ true → result.2 ≡ get_or wire.now (cursor + 1) 0 }
+    ensures inside {
+        result.3 ≡ true → consumed + 1 < get_or wire.now cursor 0 →
+            result.0 ≡ cursor × result.1 ≡ consumed + 1
+    }
+    ensures boundary {
+        result.3 ≡ true → consumed + 1 ≡ get_or wire.now cursor 0 →
+            result.0 ≡ cursor + 2 × result.1 ≡ 0
+    }
+    ensures kept { result.3 ≡ false → result.0 ≡ cursor × result.1 ≡ consumed × result.2 ≡ 0 }
+{
+    next_byte(wire, cursor, consumed)
+}""",
+    ),
     "spans": Library(
         "Consume an exact length or preserve the cursor on short input",
         "use stack_spans::take_exact;",
@@ -138,6 +208,21 @@ pub fn header(cursor: u32, size: u32) -> (u32, u32)
     ensures full { cursor + 4 ≤ size → result.0 ≡ cursor + 4 × result.1 ≡ 4 }
 {
     take_exact(cursor, 4, size)
+}""",
+    ),
+    "text": Library(
+        "Search bounded fields, match a prefix or decode one UTF-8 scalar",
+        "use stack_text::find_byte;",
+        """/// Find the first comma before the field's exclusive end.
+#[total]
+pub fn first_comma(data: &[u8], end: usize) -> (usize, bool)
+    ensures bounds { result.1 ≡ true → result.0 < end × end ≤ length data.now }
+    ensures comma { result.1 ≡ true → get_or data.now result.0 0 ≡ 44 }
+    ensures first { result.1 ≡ true → Lacks data.now 44 0 result.0 }
+    ensures absent { result.1 ≡ false → end ≤ length data.now → Lacks data.now 44 0 end }
+    ensures kept { result.1 ≡ false → result.0 ≡ 0 }
+{
+    find_byte(data, 0, end, b',')
 }""",
     ),
 }
@@ -224,8 +309,10 @@ def _starter(libs: tuple[str, ...]) -> str:
         return _SOURCE
     imports = "\n".join(LIBRARIES[lib].imports for lib in libs)
     ghosts = []
-    if "binary" in libs:
+    if any(key in libs for key in ("binary", "frames", "queue", "rle", "text")):
         ghosts.append("from native.List use get_or")
+    if "text" in libs:
+        ghosts.append("from Rattle.core.specs.Text.Bytes use Lacks")
     if "linear" in libs:
         ghosts.append("from Rattle.stack_linear.specs use valid2, zero, component, dot2")
     if "math" in libs:

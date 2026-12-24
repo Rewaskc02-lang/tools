@@ -1,7 +1,6 @@
 """Offline checks for the public setup command. No GitHub, Bazel or containers."""
 import contextlib
 import io
-import itertools
 import json
 import os
 from pathlib import Path
@@ -15,6 +14,7 @@ import rattle_init as init
 import rattle_lock
 import rattle_setup as setup
 import rattle_stack
+from test_core import EXPECTED_USES, all_selections, expected_closure
 
 
 class SetupTests(unittest.TestCase):
@@ -105,19 +105,49 @@ class SetupTests(unittest.TestCase):
                          ["binary"])
 
     def test_every_supported_combination_uses_the_original_scaffold(self):
-        keys = sorted(init.LIBRARIES.keys() & setup.EXAMPLES.keys())
-        self.assertTrue({"ascii", "binary", "bytes", "math", "linear", "spans"} <= set(keys))
-        for count in range(1, len(keys) + 1):
-            for selected in itertools.combinations(keys, count):
+        self.assertEqual(init.LIBRARIES.keys(), EXPECTED_USES.keys())
+        self.assertEqual(setup.EXAMPLES.keys(), EXPECTED_USES.keys())
+        for selected in all_selections():
+            with self.subTest(selected=selected):
+                if not selected:
+                    bare = init._files("client", "rattle-check", False)
+                    self.assertEqual(bare["src/lib.rt"], init._SOURCE)
+                    self.assertIsNone(json.loads(bare["rattle.lock"])["package"])
+                    continue
                 files, report = setup._plan("client", selected, True)
+                self.assertEqual(report["direct"], list(selected))
+                self.assertEqual(report["example_libraries"], list(selected))
+                self.assertEqual(report["closure"], expected_closure(selected))
                 standard = init._files("client", report["native_commands"][0], False, selected)
                 for path in ("MODULE.bazel", "BUILD.bazel", "rattle.lock", "src/lib.rt", "proofs/Lib.antt"):
                     self.assertEqual(files[path], standard[path])
+                source = standard["src/lib.rt"]
+                needs_list = bool({"binary", "frames", "queue", "rle", "text"}.intersection(selected))
+                self.assertEqual(source.count("from native.List use get_or"), int(needs_list))
+                self.assertEqual(source.count("from Rattle.core.specs.Text.Bytes use Lacks"), int("text" in selected))
+                for key, lib in init.LIBRARIES.items():
+                    self.assertEqual(source.count(lib.imports), int(key in selected))
+                    self.assertEqual(source.count(lib.example), int(key in selected))
+                    self.assertEqual(standard["BUILD.bazel"].count(init.label(key)), int(key in selected))
                 for n, key in enumerate(selected, 1):
                     symbol = setup.EXAMPLES[key][0]
                     self.assertIn(f"pub fn {symbol}(", standard["src/lib.rt"])
                     self.assertIn(f"use client::{symbol};", files["example/src/main.rt"])
                     self.assertIn(f"return {n};", files["example/src/main.rt"])
+
+    def test_all_starters_with_repeated_and_versioned_choices(self):
+        keys = list(EXPECTED_USES)
+        flags = [arg for key in reversed(keys) for arg in ("--with", f"core-{key}@{init.CORE_VERSION}")]
+        report = self.setup("all_starters", *flags, "--with", "queue", "--with", "core-text")
+        self.assertEqual(report["direct"], keys)
+        self.assertEqual(report["example_libraries"], keys)
+        project = Path("all_starters")
+        self.assertEqual(rattle_lock.check_project(project)["closure"], keys)
+        main = (project / "example/src/main.rt").read_text(encoding="utf-8")
+        for symbol, _ in setup.EXAMPLES.values():
+            self.assertEqual(main.count(f"use all_starters::{symbol};"), 1)
+            self.assertIn(f"{symbol}(", main)
+        self.assertEqual(re.findall(r"return (\d+);", main), [str(i) for i in range(1, len(keys) + 1)])
 
     def test_bundled_export_without_a_runtime_case_is_disclosed(self):
         extra = init.Library("Additional example", "use stack_extra::sample;", "pub fn extra() {}")

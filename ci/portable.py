@@ -33,6 +33,14 @@ def check(wheel_dir: Path):
 
     if run("rattle-stack", "--version").split()[-1] != run("rattle-init", "--version").split()[-1]:
         raise ValueError("Inconsistent package entry points")
+    demo = json.loads(run("rattle-stack", "demo", "--out", "vault", "--json"))
+    if demo["witness"] != ["left", "right", "claim", "claim"]:
+        raise ValueError("Unexpected game replay")
+    for recorded, expected in (("broken", 1), ("fixed", 0)):
+        run("rattle-stack", "model", "machine.json", "--observed", recorded + ".json",
+            cwd=root / "vault", status=expected)
+    run("rattle-stack", "setup", "offline_starter", "--with", "queue", "--with", "matrix")
+    run("rattle-stack", "lock", "--check", cwd=root / "offline_starter")
 
     # These intentionally include a space and a non-ASCII character.
     dist = root / "café exports"

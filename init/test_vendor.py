@@ -39,7 +39,7 @@ class VendorTests(unittest.TestCase):
         root = self.project(SOURCES)
         (root / "README.md").write_text("project file")
         (root / "vendor" / "another-1.0.0").mkdir()
-        self.assertIsNone(vendor.verify_vendor(root, MODULE, VERSION, LOCK))
+        vendor.verify_vendor(root, MODULE, VERSION, LOCK)
         for name, data in SOURCES.items():
             self.assertEqual(vendor.read_member(root / FOLDER, name), data)
 

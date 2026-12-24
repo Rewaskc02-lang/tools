@@ -14,7 +14,6 @@ from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
 import zlib
 
 import rattle_init
-from rattle_init import _RESERVED
 from rattle_vendor import check_module, require_layout, source_layout, source_name
 
 
@@ -31,12 +30,17 @@ _HOST = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
 def _reviewed_core(version: str) -> dict | None:
     # Retain the original release's exact reachable graph checks after a
     # bundle upgrade. Never derive historical entries from today's exports.
-    if version == "0.1.0":
+    if version in ("0.1.0", "0.2.0"):
         edges = {"binary": ["bytes"], "bytes": [], "linear": ["math"], "math": [], "spans": []}
+        digest = "322c1cbb7606de90dec6f8cd5158f713c3e6b6c4832065e3f16f61c2567eb514"
+        if version == "0.2.0":
+            edges["ascii"] = []
+            digest = "6046e01d4efeeabf5bd38f8178f42a146f124529d7e615aabcec6f14aa5064d1"
+        prefix = f"rattlestack-core-{version}"
         return {
-            "url": "https://github.com/rattle-stack/core/releases/download/v0.1.0/rattlestack-core-0.1.0.zip",
-            "sha256": "322c1cbb7606de90dec6f8cd5158f713c3e6b6c4832065e3f16f61c2567eb514",
-            "strip_prefix": "rattlestack-core-0.1.0",
+            "url": f"https://github.com/rattle-stack/core/releases/download/v{version}/{prefix}.zip",
+            "sha256": digest,
+            "strip_prefix": prefix,
             "libraries": {
                 key: {"label": f"@rattlestack_core//{key}:stack_{key}",
                       "crate": f"stack_{key}", "uses": uses}
@@ -338,7 +342,7 @@ def _exports(raw, module):
         _fields(item, {"label", "crate", "uses"}, {"symbol"}, key)
         crate = _name(item["crate"], "crate")
         if (crate in crates or (crate in raw and crate != key)
-                or (crate in _RESERVED and not crate.startswith("stack_"))):
+                or (crate in rattle_init._RESERVED and not crate.startswith("stack_"))):
             raise ValueError(f"Ambiguous or reserved crate name {crate!r}.")
         crates.add(crate)
         label = item["label"]
@@ -355,7 +359,7 @@ def _exports(raw, module):
         if len(set(uses)) != len(uses):
             raise ValueError(f"Duplicate dependency in {key}.uses.")
         symbol = item.get("symbol")
-        if "symbol" in item and _name(symbol, "symbol") in _RESERVED:
+        if "symbol" in item and _name(symbol, "symbol") in rattle_init._RESERVED:
             raise ValueError(f"Reserved symbol in {key}.")
         libraries[key] = Export(label, crate, tuple(sorted(uses)), symbol)
 
@@ -382,7 +386,7 @@ def parse_catalog(data: dict) -> Catalog:
     core = data["schema"] == "rattlestack-core/1" and module == "rattlestack_core"
     if data["schema"] != _SCHEMA and not core:
         raise ValueError(f"Unsupported catalog schema. Expected {_SCHEMA}.")
-    if _DEVICE.fullmatch(module) or (not core and module in _RESERVED):
+    if _DEVICE.fullmatch(module) or (not core and module in rattle_init._RESERVED):
         raise ValueError(f"Reserved module name {module!r}.")
     version = data["version"]
     if not isinstance(version, str) or not _VERSION.fullmatch(version):

@@ -123,7 +123,10 @@ def plan(args):
     # Bind the full transition, including URL, selected targets, graph and other pins.
     contents = [args.action, current.lock_text(), edit.project.lock_text(), bool(archive or spec.local)]
     token = sha256(json.dumps(contents, separators=(",", ":")).encode()).hexdigest()
-    if reviewed is not None and token != reviewed:
+    # The lock is the last file committed. An interruption between that write
+    # and retiring the matching receipt needs no further package changes.
+    finished = edit.resuming and not edit.changes() and not edit.vendor and prior.version == spec.version
+    if reviewed is not None and token != reviewed and not finished:
         raise ValueError("The plan changed since review. Run a new dry run before applying.")
     return edit, prior, bool(archive or spec.local), token
 

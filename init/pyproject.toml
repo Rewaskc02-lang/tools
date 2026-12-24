@@ -14,13 +14,13 @@ license-files = ["LICENSE", "NOTICE"]
 dependencies = []
 
 [project.optional-dependencies]
-preview = ["rattle-contracts==0.3.0"]
+preview = ["rattle-contracts==0.3.1"]
 
 [project.urls]
 Documentation = "https://github.com/rattle-stack/tools/tree/main/init"
 Source = "https://github.com/rattle-stack/tools"
 Issues = "https://github.com/rattle-stack/tools/issues"
-"Core libraries" = "https://github.com/rattle-stack/core/releases/tag/v0.2.0"
+"Core libraries" = "https://github.com/rattle-stack/core/releases/tag/v0.3.0"
 "Registry" = "https://rattle-stack.github.io/registry/"
 "Author guide" = "https://github.com/rattle-stack/tools/blob/main/init/PACKAGES.md"
 "Example catalog" = "https://github.com/rattle-stack/tools/releases/download/rattle-init-v0.3.0/catalog.json"
@@ -34,9 +34,14 @@ rattle-pack = "rattle_pack:main"
 rattle-lock = "rattle_lock:main"
 
 [tool.setuptools]
+packages = ["rattle_demo_data"]
+package-dir = {rattle_demo_data = "examples/reward_game"}
 py-modules = [
     "rattle_init", "rattle_add", "rattle_check", "rattle_catalog", "rattle_pack",
     "rattle_lock", "rattle_vendor", "rattle_stack", "rattle_inspect", "rattle_publish",
     "rattle_doctor", "rattle_preview", "rattle_machine", "rattle_explore", "rattle_agent", "rattle_upgrade",
-    "rattle_setup",
+    "rattle_setup", "rattle_demo",
 ]
+
+[tool.setuptools.package-data]
+rattle_demo_data = ["README.md", "machine.json", "proposal.json", "broken.json", "fixed.json"]

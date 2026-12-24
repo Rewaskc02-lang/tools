@@ -72,8 +72,8 @@ def reader():
             if not callable(getattr(rattle_contracts, name, None)):
                 raise ImportError
     except ImportError as exc:
-        raise ValueError("Preview needs rattle-contracts 0.3.0. In this environment run "
-                         "python -m pip install rattle-contracts==0.3.0") from exc
+        raise ValueError("Preview needs the optional contract reader. In this environment run "
+                         "python -m pip install rattle-contracts==0.3.1") from exc
     return rattle_contracts
 
 

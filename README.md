@@ -6,18 +6,55 @@
 
 [![Build, test and package](https://github.com/rattle-stack/tools/actions/workflows/test.yml/badge.svg)](https://github.com/rattle-stack/tools/actions/workflows/test.yml)
 
-Create a [Rattle](https://github.com/anthropics/rattle) library, add a dependency and check what the code promises. The Python tools use the standard library. Building a project needs a separate Rattle toolchain. The VS Code extension works independently.
+Start a [Rattle](https://github.com/anthropics/rattle) project, try a real library and see which guarantees change when you update. The package manager and model checks run on Python 3.11+. Native proof builds use a separate Linux toolchain.
+
+## Catch a double reward in four turns
+
+In a fresh virtual environment, run
+
+```sh
+python3 -m pip install "rattle-init[preview]==0.5.0"
+rattle-stack demo
+```
+
+```text
+Move        Room          Original    Fixed
+left        bridge               0        0
+right       vault                0        0
+claim       claimed              1        1
+claim       claimed              2        1
+```
+
+One chest pays twice. The demo compares two recordings with the same four rules, checks all 16 state and event pairs, and finds the shortest failing replay. Run `rattle-stack demo --out vault` to get the [playable example](init/examples/reward_game/) and the hand-authored model. The CLI never executes the sample while comparing the data.
+
+[Map an existing project](init/EXPLORE.md) · [Check a state machine](init/MACHINE.md) · [Preview an upgrade](init/PREVIEW.md) · [Install the VS Code extension](vscode/)
+
+## Start a project offline
+
+```sh
+rattle-stack setup packets --with frames --with queue
+cd packets
+rattle-stack why bytes
+rattle-stack lock --check
+rattle-stack check --dry-run
+```
+
+The starter includes working functions, a runnable example, a lockfile, VS Code tasks, a pinned Linux development container and a manual GitHub Actions check. [Setup](init/SETUP.md) never uploads files or starts a build. For a real proof, review the project and use a compatible Linux machine.
+
+## How it fits together
+
+The [Core libraries](https://github.com/rattle-stack/core) and generated examples are Rattle source (`.rt`) with AnTT proof modules (`.antt`). The Python client reads catalogs and locks, checks source archives and prepares builds. The JavaScript editor extension analyzes open documents. A passing check of a generated Rattle model covers its stated rules. Independent observations connect it to your application.
 
 ## Try the package manager
 
 In a Python 3.11+ virtual environment, find a library, inspect its origin and create a project.
 
 ```sh
-python3 -m pip install "rattle-init==0.4.0"
+python3 -m pip install "rattle-init==0.5.0"
 rattle-stack doctor
 rattle-stack search packet
-rattle-stack new frames --with core-binary@0.2.0
-cd frames
+rattle-stack new headers --with core-binary@0.3.0
+cd headers
 rattle-stack why bytes
 rattle-stack add sample-wire@1.0.0 --dry-run
 ```
@@ -36,8 +73,12 @@ If you have multiple Rattle tools installed, use `rattle-stack check --dry-run` 
 | Check for a withdrawn or changed release | [Audit](init/REGISTRY.md) | `rattle-stack audit` |
 | Compare two packages offline | [Upgrade preview](init/PREVIEW.md) | `rattle-stack preview --demo` |
 | Prepare a registry submission | [Publishing](init/PUBLISH.md) | `rattle-stack prepare --help` |
+| Change a pin or return to a prior release | [Upgrades and rollback](init/UPGRADE.md) | `rattle-stack upgrade --help` |
+| Generate a project with an executable example | [Setup](init/SETUP.md) | `rattle-stack setup packets` |
+| Find state changes worth checking | [Explore](init/EXPLORE.md) | `rattle-stack explore .` |
+| Check a recorded state machine | [Model](init/MACHINE.md) | `rattle-stack model --help` |
 | Start a library with a proof and build target | [Rattle Init](init/) | `rattle-init packets --vscode` |
-| Add a [Core library](https://github.com/rattle-stack/core/releases/tag/v0.2.0) to a generated project | [Rattle Add](init/README.md#select-libraries) | `rattle-add binary --dry-run` |
+| Add a [Core library](https://github.com/rattle-stack/core/releases/tag/v0.3.0) to a generated project | [Rattle Add](init/README.md#select-libraries) | `rattle-add binary --dry-run` |
 | Share a Rattle library with other developers | [Rattle Pack](init/PACKAGES.md) | `rattle-pack rattle-package.json --list` |
 | Verify the package selection and inspect the graph | [Rattle Lock](init/README.md#lock-dependencies) | `rattle-lock --check --json` |
 | Check one target and capture its proof diagnostics | [Rattle Check](init/CHECK.md) | `rattle-check --json` |
@@ -51,10 +92,10 @@ If you have multiple Rattle tools installed, use `rattle-stack check --dry-run` 
 ## Install
 
 ```sh
-python3 -m pip install rattle-contracts rattle-goals "rattle-init==0.4.0"
+python3 -m pip install rattle-contracts rattle-goals "rattle-init==0.5.0"
 ```
 
-On PyPI: [rattle-contracts](https://pypi.org/project/rattle-contracts/), [rattle-goals](https://pypi.org/project/rattle-goals/), [rattle-init](https://pypi.org/project/rattle-init/). Python 3.11+, standard library only.
+On PyPI: [rattle-contracts](https://pypi.org/project/rattle-contracts/), [rattle-goals](https://pypi.org/project/rattle-goals/), [rattle-init](https://pypi.org/project/rattle-init/). Python 3.11+. The optional preview uses the companion Contracts reader.
 
 For Docker, the [Tools container](container/) bundles the Python commands in a non-root image for Linux AMD64 and ARM64. It includes the build preview. Verification uses a separately installed compiler.
 
@@ -72,7 +113,7 @@ rattle-check --dry-run
 
 These commands work offline after installation. `rattle-init` includes `rattle-add`, `rattle-pack`, `rattle-lock` and `rattle-check`. The starter reads a big-endian length from a byte slice. Adding spans updates the build dependencies and prints an import while keeping your source intact.
 
-Use `rattle-init --list` to see all six libraries. The root Bazel module pins a [Core source archive](https://github.com/rattle-stack/core/releases/tag/v0.2.0) and its checksum. Bazel builds only the selected targets and their dependencies. For a customized build, `rattle-add --print binary` shows the setup without editing files.
+Use `rattle-init --list` to see all eleven libraries. The root Bazel module pins a [Core source archive](https://github.com/rattle-stack/core/releases/tag/v0.3.0) and its checksum. Bazel builds only the selected targets and their dependencies. For a customized build, `rattle-add --print binary` shows the setup without editing files.
 
 On [Linux with the compiler](init/README.md#check-the-example-on-linux), run `rattle-check` in the trusted project to build it. `rattle-check --json` sends structured results to stdout and Bazel logs to stderr. The [command reference](init/CHECK.md) explains the exit status and optional proof summaries.
 

@@ -1,6 +1,9 @@
 """Mothlight Vault with an empty-chest guard."""
 
-from game import play, step as original_step
+if __package__:
+    from .game import play, step as original_step
+else:
+    from game import play, step as original_step
 
 
 def step(state, event):

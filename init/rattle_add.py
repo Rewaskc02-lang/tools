@@ -78,8 +78,8 @@ def _core_lock(path, name, selected, requested):
                 and set(direct) | set(requested) == set(selected)
                 and _lf(previous) == _lock_text(name, tuple(sorted(set(direct))))):
             return previous
-    except (ValueError, TypeError, RecursionError):
-        pass
+    except (ValueError, TypeError, RecursionError) as exc:
+        raise ValueError("rattle.lock was customized or no longer matches the project.") from exc
     raise ValueError("rattle.lock was customized or no longer matches the project.")
 
 
@@ -250,22 +250,24 @@ def _vendor_destination(root: Path, spec: Catalog, resuming: bool) -> Path | Non
 def _move_vendor(src: Path, dest: Path, path: Path, spec: Catalog) -> None:
     """Move only our complete, checked tree. Pin existing parent directories on POSIX."""
     verify_vendor(src, spec.module, spec.version, spec.files)
-    with ExitStack() as handles:
-        source = handles.enter_context(_directory(src))
-        target = handles.enter_context(_directory(dest))
-        if path.parent != Path("."):
-            source = handles.enter_context(_directory("vendor", source))
-            target = handles.enter_context(_directory("vendor", target))
-        else:
-            with _directory("vendor", source) as folder, os.scandir(folder) as entries:
-                if [e.name for e in entries] != [Path(spec.vendor_path).name]:
-                    raise ValueError("The vendor directory changed during the edit. Review its contents.")
+
+    def move(source, target):
         if _exists(target, path.name):
             raise ValueError(f"{path} appeared during the edit. Review its contents.")
         if os.name == "posix":
             os.rename(path.name, path.name, src_dir_fd=source, dst_dir_fd=target)
         else:
             os.rename(source / path.name, target / path.name)
+
+    with _directory(src) as source, _directory(dest) as target:
+        if path.parent != Path("."):
+            with _directory("vendor", source) as old, _directory("vendor", target) as new:
+                move(old, new)
+        else:
+            with _directory("vendor", source) as folder, os.scandir(folder) as entries:
+                if [e.name for e in entries] != [Path(spec.vendor_path).name]:
+                    raise ValueError("The vendor directory changed during the edit. Review its contents.")
+            move(source, target)
 
 
 def _withdraw(path: Path, expected: str, stage: Path) -> None:
