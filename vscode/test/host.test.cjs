@@ -165,6 +165,50 @@ test('on open, debounced edit, settings, close and dispose never leave stale res
   h.dispose()
 })
 
+test('quick fix replaces only the wrong closer and clears its diagnostic', () => {
+  for (const [text, wrong, replacement] of [
+    ['let slots = [1, 2)', ')', ']'],
+    ['let packet = ([1, 2), (3, 4));', ')', ']'],
+    ['let slots = ["([", 2)', ')', ']'],
+    ['let slots = [1, /* (] } */ 2)', ')', ']'],
+  ]) {
+    const doc = document(text)
+    const h = host(doc)
+    const provider = h.providers.get('CodeActions')
+    const [diagnostic] = h.markers.get(doc.uri)
+    const [action] = provider.provideCodeActions(doc, diagnostic.range, { diagnostics: [diagnostic] }, active)
+    assert.equal(action.kind, 'quickfix')
+    assert.equal(action.diagnostics[0], diagnostic)
+    assert.equal(action.edit.edits.length, 1)
+    const [edit] = action.edit.edits
+    assert.equal(edit.uri, doc.uri)
+    const start = doc.offsetAt(edit.range.start), end = doc.offsetAt(edit.range.end)
+    assert.equal(text.slice(start, end), wrong)
+    assert.equal(edit.newText, replacement)
+    h.edit(doc, text.slice(0, start) + edit.newText + text.slice(end))
+    h.settle()
+    assert.deepEqual(h.markers.get(doc.uri), [])
+    h.dispose()
+  }
+})
+
+test('quick fix declines stale and ambiguous delimiter diagnostics', () => {
+  const doc = document('let slots = [1, 2)')
+  const h = host(doc)
+  const provider = h.providers.get('CodeActions')
+  const [diagnostic] = h.markers.get(doc.uri)
+  h.edit(doc, '// moved\n' + doc.text)
+  assert.equal(provider.provideCodeActions(doc, diagnostic.range, { diagnostics: [diagnostic] }, active), undefined)
+  h.settle()
+  assert.equal(provider.provideCodeActions(doc, diagnostic.range, { diagnostics: [diagnostic] }, active), undefined)
+  h.edit(doc, 'let slots = ([1, 2)')
+  h.settle()
+  const [ambiguous] = h.markers.get(doc.uri)
+  assert.equal(ambiguous.code, 'mismatched-close')
+  assert.equal(provider.provideCodeActions(doc, ambiguous.range, { diagnostics: [ambiguous] }, active), undefined)
+  h.dispose()
+})
+
 test('diagnostics are configurable per resource, and disabling cancels pending updates', () => {
   const a = document('fn a('), b = document('fn b(')
   const h = host(a, b)
@@ -228,49 +272,5 @@ test('cancellation, large files and diagnostics-only opt-out are safe', () => {
   h.settle()
   assert.equal(h.markers.has(doc.uri), false)
   assert.equal(p.provideDocumentSymbols(doc, active)[0].name, 'hello')
-  h.dispose()
-})
-
-test('quick fix replaces only the wrong closer and clears its diagnostic', () => {
-  for (const [text, wrong, replacement] of [
-    ['let slots = [1, 2)', ')', ']'],
-    ['let packet = ([1, 2), (3, 4));', ')', ']'],
-    ['let slots = ["([", 2)', ')', ']'],
-    ['let slots = [1, /* (] } */ 2)', ')', ']'],
-  ]) {
-    const doc = document(text)
-    const h = host(doc)
-    const provider = h.providers.get('CodeActions')
-    const [diagnostic] = h.markers.get(doc.uri)
-    const [action] = provider.provideCodeActions(doc, diagnostic.range, { diagnostics: [diagnostic] }, active)
-    assert.equal(action.kind, 'quickfix')
-    assert.equal(action.diagnostics[0], diagnostic)
-    assert.equal(action.edit.edits.length, 1)
-    const [edit] = action.edit.edits
-    assert.equal(edit.uri, doc.uri)
-    const start = doc.offsetAt(edit.range.start), end = doc.offsetAt(edit.range.end)
-    assert.equal(text.slice(start, end), wrong)
-    assert.equal(edit.newText, replacement)
-    h.edit(doc, text.slice(0, start) + edit.newText + text.slice(end))
-    h.settle()
-    assert.deepEqual(h.markers.get(doc.uri), [])
-    h.dispose()
-  }
-})
-
-test('quick fix declines stale and ambiguous delimiter diagnostics', () => {
-  const doc = document('let slots = [1, 2)')
-  const h = host(doc)
-  const provider = h.providers.get('CodeActions')
-  const [diagnostic] = h.markers.get(doc.uri)
-  h.edit(doc, '// moved\n' + doc.text)
-  assert.equal(provider.provideCodeActions(doc, diagnostic.range, { diagnostics: [diagnostic] }, active), undefined)
-  h.settle()
-  assert.equal(provider.provideCodeActions(doc, diagnostic.range, { diagnostics: [diagnostic] }, active), undefined)
-  h.edit(doc, 'let slots = ([1, 2)')
-  h.settle()
-  const [ambiguous] = h.markers.get(doc.uri)
-  assert.equal(ambiguous.code, 'mismatched-close')
-  assert.equal(provider.provideCodeActions(doc, ambiguous.range, { diagnostics: [ambiguous] }, active), undefined)
   h.dispose()
 })
